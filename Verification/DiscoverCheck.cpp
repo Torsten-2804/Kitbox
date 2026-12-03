@@ -423,11 +423,11 @@ namespace
 
         static juce::String uuidFor (int n) { return "00000000-0000-4000-8000-" + juce::String (n).paddedLeft ('0', 12); }
 
-        juce::var item (int n, bool audio = true) const
+        juce::var item (int n, bool audio = true, juce::String name = {}) const
         {
             juce::DynamicObject::Ptr o = new juce::DynamicObject();
             o->setProperty ("uuid", uuidFor (n));
-            o->setProperty ("name", "Kick " + juce::String (n) + ".wav");
+            o->setProperty ("name", name.isNotEmpty() ? name : "Kick " + juce::String (n) + ".wav");
             o->setProperty ("isAudio", audio);
             o->setProperty ("ownership", "BoughtContent");
             o->setProperty ("productId", 2064);
@@ -518,6 +518,7 @@ namespace
                     for (int n = page * 12; n < page * 12 + 12; ++n)
                         items.add (item (n));
                     items.add (item (99, false));               // artwork: not a sound
+                    items.add (item (98, true, "Empty.wav"));   // a kit's silent filler
                 }
                 return reply (out, juce::var (items), 200);
             }
@@ -593,6 +594,7 @@ namespace
         check (! ids.contains (FakeLoopcloud::uuidFor (13)), "without what was never analysed");
         check (! ids.contains (FakeLoopcloud::uuidFor (17)), "without what is too long for the role");
         check (! ids.contains (FakeLoopcloud::uuidFor (99)), "without artwork");
+        check (! ids.contains (FakeLoopcloud::uuidFor (98)), "without a kit's silent filler");
 
         const auto infos = fake.calls["info"];
         lc->similar (seed, DrumRole::kick, {}, 30);

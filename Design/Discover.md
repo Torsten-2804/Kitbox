@@ -114,10 +114,14 @@ shows:
   neighbours among the 160 it read. Kept on disk (`analyses.csv`).
   Requirements 1 and 2: not met by the API, worked around well enough for
   the library; for a store they would be needed.
-- **Pages are small and vary.** A role search gave 8 items on 2 pages (the
-  plain one-shot search far more); the pool reads at most 12 pages, so it
-  may hold ~50, not 160. The probe now measures page sizes; a page-size
-  parameter would settle it.
+- **Pages grow.** A search answers in about three pages: a handful first,
+  then hundreds, then the rest (one-shots: 8, 248, 871, then empty; Kick:
+  7, 1, 171). So the whole result is three requests and the pool is the
+  role's whole library up to 160. Random picks from page 0, a few items of
+  a random order. Second run: search median 7 ms (56 ms the first time).
+- **Words match inside names.** "rim" found `GrimeBass`, so name words need
+  exclusions; tags do not have that problem. Kits also carry silent
+  fillers (`Empty.wav`), which Discover now skips by name.
 - **The user's library only.** Bought packs, own files, cloud storage - not
   the store. A random kit from what you own is useful; discovery of what you
   do not own yet, which is the point of the dice for a store, is not
@@ -128,7 +132,8 @@ shows:
 - **Rights**: the audio is the user's own or bought content, so embedding it
   in a session is the user's licence, not a question for the API. Preview
   quality for items not on disk: `content` delivered one (`quality: none`
-  before) - 86 KB of WAV, so likely the preview. Requirement 7: open for
+  before, `preview` on the next run - Loopcloud keeps what it fetched), 86 KB
+  of WAV. Requirement 7: open for
   previews.
 
 ### Asked of the next version
@@ -141,8 +146,9 @@ reach, not speed.
 2. `GET /item/<uuid>/similar` - nearest items, with a filter (the search's
    query) and a distance. Needed for the store; for the library it would
    replace a pool of 160 with the whole library.
-3. A page size parameter on `search` (pages of 4 make a pool 40 requests).
-4. Tag search that is exact, or documented as including related tags.
+3. Tag search that is exact, or documented as including related tags;
+   whole-word matching for names.
+4. Paging documented (pages grow: 8, 248, 871), or a page size parameter.
 5. The `audio_` attributes in search results (or a batch `info`).
 6. More than one search at a time per tool, or a batch search.
 7. A clear word on embedding previews in a saved session.

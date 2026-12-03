@@ -44,12 +44,12 @@ ROLES = {
     'Tom': '(tag:Tom OR tom)',
     'Snare': '(tag:Snare OR snare)',
     'Clap': '(tag:Clap OR tag:Snap OR clap)',
-    'Rim': '("tag:Rim Shot" OR rimshot OR rim)',
+    'Rim': '("tag:Rim Shot" OR rimshot OR (rim AND (NOT grime) AND (NOT prime) AND (NOT tag:Bass) AND (NOT "tag:Synth Bass")))',
     'Hat': '("tag:Closed Hi Hat" OR ((hat OR hihat) AND (NOT "tag:Open Hi Hat") AND (NOT open) AND (NOT opn)))',
     'Open Hat': '("tag:Open Hi Hat" OR ((hat OR hihat) AND (open OR opn)))',
     'Cymbal': '((tag:Crash OR tag:Ride OR tag:Cymbal OR crash OR ride OR cymbal) AND (NOT "tag:Closed Hi Hat") AND (NOT "tag:Open Hi Hat") AND (NOT hat))',
     'Shaker': '(tag:Shaker OR tag:Tambourine OR shaker OR tamb)',
-    'Perc': '((tag:Percussion OR tag:Conga OR tag:Bongo OR tag:Cowbell OR perc) AND (NOT tag:Tom) AND (NOT tom) AND (NOT tag:Shaker) AND (NOT shaker) AND (NOT tag:Tambourine) AND (NOT tamb) AND (NOT tag:Clap) AND (NOT clap) AND (NOT "tag:Rim Shot"))',
+    'Perc': '((tag:Percussion OR tag:Conga OR tag:Bongo OR tag:Cowbell OR perc) AND (NOT tag:Tom) AND (NOT tom) AND (NOT tag:Shaker) AND (NOT shaker) AND (NOT tag:Tambourine) AND (NOT tamb) AND (NOT tag:Clap) AND (NOT clap) AND (NOT "tag:Rim Shot") AND (NOT rimshot))',
     'FX': '(tag:Effects OR tag:Noise OR fx OR impact)',
 }
 DISCOVER_CHECK = Path(__file__).resolve().parent.parent / "build/DiscoverCheck_artefacts/Release/DiscoverCheck"

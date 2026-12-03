@@ -40,7 +40,8 @@ namespace discover
                 case DrumRole::tom:       return "(tag:Tom OR tom)";
                 case DrumRole::snare:     return "(tag:Snare OR snare)";
                 case DrumRole::clap:      return "(tag:Clap OR tag:Snap OR clap)";
-                case DrumRole::rim:       return "(\"tag:Rim Shot\" OR rimshot OR rim)";
+                // Words match inside names: "rim" alone found GrimeBass.
+                case DrumRole::rim:       return "(\"tag:Rim Shot\" OR rimshot OR (rim" + without ({ "grime", "prime", "tag:Bass", "\"tag:Synth Bass\"" }) + "))";
                 case DrumRole::hatClosed: return "(" + juce::String (closedHat) + " OR ((hat OR hihat)"
                                                  + without ({ openHat, "open", "opn" }) + "))";
                 case DrumRole::hatOpen:   return "(" + juce::String (openHat) + " OR ((hat OR hihat) AND (open OR opn)))";
@@ -49,11 +50,19 @@ namespace discover
                 case DrumRole::shaker:    return "(tag:Shaker OR tag:Tambourine OR shaker OR tamb)";
                 case DrumRole::perc:      return "((tag:Percussion OR tag:Conga OR tag:Bongo OR tag:Cowbell OR perc)"
                                                  + without ({ "tag:Tom", "tom", "tag:Shaker", "shaker", "tag:Tambourine", "tamb",
-                                                              "tag:Clap", "clap", "\"tag:Rim Shot\"" }) + ")";
+                                                              "tag:Clap", "clap", "\"tag:Rim Shot\"", "rimshot" }) + ")";
                 case DrumRole::fx:        return "(tag:Effects OR tag:Noise OR fx OR impact)";
                 case DrumRole::none:      break;
             }
             return {};
+        }
+
+        // Kits carry silent files to fill a slot ("Empty.wav" in a probed
+        // library); a pad should never land on one.
+        bool isPlaceholder (const juce::String& fileName)
+        {
+            const auto base = juce::File::createFileWithoutCheckingPath ("/" + fileName).getFileNameWithoutExtension().trim();
+            return base.equalsIgnoreCase ("empty") || base.equalsIgnoreCase ("silence") || base.equalsIgnoreCase ("blank");
         }
 
         juce::String ownershipText (const juce::String& ownership)
@@ -314,6 +323,8 @@ namespace discover
             for (const auto& item : *items)
             {
                 if (! (bool) item.getProperty ("isAudio", false) || (bool) item.getProperty ("isOffline", false))
+                    continue;
+                if (isPlaceholder (item.getProperty ("name", {}).toString()))
                     continue;
 
                 SoundRef s;
