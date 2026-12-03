@@ -205,6 +205,36 @@ namespace
         third.setStateInformation (again.getData(), (int) again.getSize());
         check (third.getDiscovery().isLocked (3), "Discover: a second round trip keeps it");
 
+        // Freesound's previews are Ogg Vorbis: one written here must load onto
+        // a pad as any WAV does, under the sound's name.
+        {
+            const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("EditorShot ogg");
+            folder.deleteRecursively();
+            folder.createDirectory();
+            const auto ogg = folder.getChildFile ("Dusty Kick.ogg");
+
+            juce::AudioBuffer<float> hit (1, 9600);
+            for (int i = 0; i < hit.getNumSamples(); ++i)
+                hit.setSample (0, i, 0.8f * std::sin ((float) i * 0.03f) * std::exp (-(float) i / 2000.0f));
+
+            juce::OggVorbisAudioFormat format;
+            {
+                std::unique_ptr<juce::OutputStream> out (ogg.createOutputStream());
+                const auto options = juce::AudioFormatWriterOptions{}.withSampleRate (48000.0).withNumChannels (1)
+                                         .withBitsPerSample (16).withQualityOptionIndex (format.getQualityOptions().size() - 1);
+                if (auto writer = format.createWriterFor (out, options))
+                    writer->writeFromAudioSampleBuffer (hit, 0, hit.getNumSamples());
+            }
+
+            restored.loadFiles (0, { ogg });
+            for (int wait = 0; wait < 100 && restored.isPadLoading (0); ++wait)
+                pump (50);
+            const auto sample = restored.getPadSample (0);
+            check (sample != nullptr && sample->getName() == "Dusty Kick", "Discover: an Ogg Vorbis preview loads onto a pad",
+                   sample != nullptr ? sample->getName() : juce::String ("(empty)"));
+            folder.deleteRecursively();
+        }
+
         // A file dropped on a pad replaces whatever Discover had found there;
         // swapping pads moves lock and role along.
         restored.swapPads (3, 4);
