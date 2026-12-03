@@ -86,7 +86,12 @@ namespace discover
 
         mutable std::mutex lock;
         std::map<juce::String, int> resultCounts;   // by query: how many pages a random pick may draw from
-        std::atomic<int> similarForm { searchFull };  // the fullest form the service has answered
+        // Measured 2026-12-03 (Scripts/freesound_probe.sh): Freesound answers
+        // similar_to with a filter by HTTP 500, in both spaces, and without
+        // one fine. So Vary starts without the filter; the fuller forms stay
+        // in the ladder for when the service is asked again.
+        static constexpr int firstSimilarForm = searchUnfiltered;
+        std::atomic<int> similarForm { firstSimilarForm };
 
     public:
         /** For the log and the tests: the form Vary currently asks in. */
@@ -96,6 +101,7 @@ namespace discover
             fills the body, returns the HTTP status. */
         using Transport = std::function<int (const juce::URL& url, juce::String& body)>;
         void setTransportForTests (Transport t) { transport = std::move (t); }
+        void setSimilarFormForTests (int form) { similarForm = form; }
 
     private:
         Transport transport;

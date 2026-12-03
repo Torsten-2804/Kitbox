@@ -355,6 +355,9 @@ namespace
         SearchOptions options;
         options.excludeIds.add ("4");
 
+        check (fs.getSimilarForm() == 2, "Vary starts without the filter Freesound fails on");
+        fs.setSimilarFormForTests (0);   // the ladder from the top, as if the service were asked again
+
         auto first = fs.similar (seed, DrumRole::kick, options, 30);
         check (! first.error, "a server error on the full form is not the end", first.error ? first.error->message : juce::String());
         check (fs.getSimilarForm() == 2, "the first form without the filter answers", juce::String (fs.getSimilarForm()));
@@ -368,7 +371,8 @@ namespace
         check (asked.size() == 1, "the next Vary asks in the form that answered, once", juce::String (asked.size()));
 
         fs.setSimilaritySpace ("freesound_classic");
-        check (fs.getSimilarForm() == 0, "another space starts from the full form again");
+        check (fs.getSimilarForm() == 2, "another space starts from the first form again");
+        fs.setSimilarFormForTests (0);
 
         // The rate limit is not about the form: no stepping down.
         failFrom = 429;

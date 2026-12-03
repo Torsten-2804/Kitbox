@@ -59,14 +59,23 @@ meant for this.
 
 - **2026-12-03, first Vary on the Mac:** every similarity search came back
   `HTTP 500 - There was a problem performing your search` (0 of 16 pads),
-  while plain searches (Random) worked with the same key. Freesound now
-  steps down through simpler forms of the question when one fails with a
-  server error, and keeps the first that answers; `api-log.csv` names it
-  (`similar`, `similar-nodistance`, `similar-unfiltered`, `similar-sound`,
-  `similar-sound-default`). `Scripts/freesound_probe.sh` asks every form
-  once and prints only the status codes. For the Loopcloud requirements:
-  similarity has to be as dependable as search - a Vary button that fails
-  half the time is no Vary button.
+  while plain searches (Random) worked with the same key.
+  `Scripts/freesound_probe.sh` pinned it down: **`similar_to` together with
+  `filter` fails, in both similarity spaces; without the filter every form
+  answers** (search, bare search, `/sounds/<id>/similar/`).
+  Discover now asks without the filter and drops sounds too long for the
+  role itself, from three times as many neighbours. The style word is not
+  sent with Vary either. The fuller forms stay in a ladder that steps down
+  on a server error; `api-log.csv` names the form used.
+- What that means: on Freesound, similarity cannot be narrowed to a role on
+  the server. A variation of a hat is "the nearest sounds, whatever they
+  are, short enough" - the role is held only by the embedding and by the
+  client. That is requirement 1 below, met by neither Freesound today nor,
+  so far, anything we have seen of Loopcloud.
+- Counts differ between the spaces for the same seed: 8014 results in
+  `laion_clap` (also the default space), 700164 in `freesound_classic`.
+  Whether CLAP covers only part of the catalogue or caps its neighbour
+  list is not documented; worth asking.
 
 ## What to measure
 

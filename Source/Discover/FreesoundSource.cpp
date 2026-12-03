@@ -49,7 +49,7 @@ namespace discover
             const std::lock_guard<std::mutex> guard (lock);
             key = newKey.trim();
         }
-        similarForm = searchFull;
+        similarForm = firstSimilarForm;
     }
 
     void FreesoundSource::setSimilaritySpace (const juce::String& newSpace)
@@ -58,7 +58,7 @@ namespace discover
             const std::lock_guard<std::mutex> guard (lock);
             space = newSpace;
         }
-        similarForm = searchFull;   // another space, another chance for the full form
+        similarForm = firstSimilarForm;
     }
 
     juce::String FreesoundSource::getSimilaritySpace() const
