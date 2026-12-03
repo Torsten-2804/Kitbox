@@ -23,7 +23,7 @@
 
 #include "SwiftVector.h"
 
-#include <Accelerate/Accelerate.h>
+#include "AccelerateCompat.h"
 
 namespace transmute
 {

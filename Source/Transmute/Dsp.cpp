@@ -8,7 +8,13 @@
 #include <algorithm>
 #include <cmath>
 
-#include <dispatch/dispatch.h>
+#if defined (__APPLE__)
+ #include <dispatch/dispatch.h>
+#else
+ #include <atomic>
+ #include <thread>
+ #include <vector>
+#endif
 
 namespace transmute
 {
@@ -156,6 +162,7 @@ namespace transmute
             return;
         }
 
+       #if defined (__APPLE__)
         // DISPATCH_APPLY_AUTO, as Swift's concurrentPerform; its definition
         // carries a nullability qualifier -Wpedantic objects to.
        #pragma clang diagnostic push
@@ -166,5 +173,15 @@ namespace transmute
                               (*static_cast<const std::function<void (int)>*> (context)) ((int) i);
                           });
        #pragma clang diagnostic pop
+       #else
+        // Elsewhere: a worker per core pulling indices, the same contract.
+        std::atomic<int> next { 0 };
+        const int workers = std::min (count, (int) std::max (1u, std::thread::hardware_concurrency()));
+        std::vector<std::thread> threads;
+        for (int t = 0; t < workers; ++t)
+            threads.emplace_back ([&] { for (int i; (i = next++) < count;) work (i); });
+        for (auto& t : threads)
+            t.join();
+       #endif
     }
 }

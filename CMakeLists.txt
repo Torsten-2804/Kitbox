@@ -147,8 +147,8 @@ target_compile_definitions(Kitbox PUBLIC
     JUCE_REPORT_APP_USAGE=0)
 
 target_link_libraries(Kitbox PRIVATE
-    "-framework Accelerate"
-    "-framework AudioToolbox"
+    $<$<PLATFORM_ID:Darwin>:-framework Accelerate>
+    $<$<PLATFORM_ID:Darwin>:-framework AudioToolbox>
     juce::juce_audio_utils
     juce::juce_dsp
     juce::juce_gui_extra
@@ -177,8 +177,8 @@ target_compile_definitions(KitboxCheck PUBLIC
     JUCE_REPORT_APP_USAGE=0)
 
 target_link_libraries(KitboxCheck PRIVATE
-    "-framework Accelerate"
-    "-framework AudioToolbox"
+    $<$<PLATFORM_ID:Darwin>:-framework Accelerate>
+    $<$<PLATFORM_ID:Darwin>:-framework AudioToolbox>
     juce::juce_audio_basics
     juce::juce_audio_formats
     juce::juce_data_structures

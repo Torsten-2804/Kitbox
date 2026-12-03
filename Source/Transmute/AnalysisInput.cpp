@@ -6,14 +6,17 @@
 #include "AnalysisInput.h"
 #include "Analyzer.h"
 
-#include <AudioToolbox/AudioToolbox.h>
-#include <Accelerate/Accelerate.h>
+#if defined (__APPLE__)
+ #include <AudioToolbox/AudioToolbox.h>
+#endif
+#include "AccelerateCompat.h"
 
 #include <algorithm>
 #include <cmath>
 
 namespace transmute
 {
+   #if defined (__APPLE__)
     namespace
     {
         AudioStreamBasicDescription floatFormat (double rate, int channels)
@@ -118,6 +121,35 @@ namespace transmute
             return result;
         }
     }
+   #else
+    namespace
+    {
+        // Off Apple platforms (Linux builds and checks only): linear
+        // interpolation. Good enough to analyse with; the shipping macOS build
+        // uses AudioConverter above, as Transmute does.
+        std::vector<std::vector<float>> resample (const std::vector<const float*>& channels, int frames, double sourceRate)
+        {
+            const double ratio = sourceRate / analysisRate;
+            const auto outFrames = (size_t) std::floor ((double) frames / ratio);
+            std::vector<std::vector<float>> result;
+            for (const auto* channel : channels)
+            {
+                std::vector<float> out (outFrames);
+                for (size_t i = 0; i < outFrames; ++i)
+                {
+                    const double x = (double) i * ratio;
+                    const auto k = (int) x;
+                    const double f = x - k;
+                    const float a = channel[std::min (k, frames - 1)];
+                    const float b = channel[std::min (k + 1, frames - 1)];
+                    out[i] = (float) (a + (b - a) * f);
+                }
+                result.push_back (std::move (out));
+            }
+            return result;
+        }
+    }
+   #endif
 
     Floats toAnalysisRate (const std::vector<const float*>& channels, int frames, double sourceRate)
     {
