@@ -36,7 +36,7 @@ namespace discover
                 case DrumRole::kick:      return "(tag:Kick OR kick)";
                 case DrumRole::sub:       return "(((tag:808 OR 808)" + without ({ "tag:Tom", "tom", "tag:Snare", "tag:Clap", "tag:Cowbell",
                                                                                    closedHat, openHat, "hat", "hh", "tag:Cymbal" })
-                                                 + ") OR \"tag:Synth Bass\")";
+                                                 + ") OR tag:Sub OR \"tag:Synth Bass\")";
                 case DrumRole::tom:       return "(tag:Tom OR tom)";
                 case DrumRole::snare:     return "(tag:Snare OR snare)";
                 case DrumRole::clap:      return "(tag:Clap OR tag:Snap OR clap)";
@@ -64,6 +64,76 @@ namespace discover
         {
             const auto base = juce::File::createFileWithoutCheckingPath ("/" + fileName).getFileNameWithoutExtension().trim();
             return base.equalsIgnoreCase ("empty") || base.equalsIgnoreCase ("silence") || base.equalsIgnoreCase ("blank");
+        }
+
+        // A file name's words: split at anything not a letter or digit, where
+        // letters turn into digits, and at camel case - "SDClap_Vinyl" is SD,
+        // Clap, Vinyl; "ClosedHH" Closed, HH; "Klp05Kik" Klp, 05, Kik.
+        juce::StringArray wordsOf (const juce::String& name)
+        {
+            juce::StringArray words;
+            juce::String word;
+            const auto flush = [&] { if (word.isNotEmpty()) words.add (word.toLowerCase()); word.clear(); };
+            for (int i = 0; i < name.length(); ++i)
+            {
+                const auto c = name[i];
+                if (! juce::CharacterFunctions::isLetterOrDigit (c)) { flush(); continue; }
+                if (word.isNotEmpty())
+                {
+                    const auto prev = word.getLastCharacter();
+                    const auto next = i + 1 < name.length() ? name[i + 1] : juce::juce_wchar (0);
+                    const bool digitTurn = juce::CharacterFunctions::isDigit (prev) != juce::CharacterFunctions::isDigit (c);
+                    const bool camel = juce::CharacterFunctions::isUpperCase (c)
+                                       && (juce::CharacterFunctions::isLowerCase (prev)
+                                           || (juce::CharacterFunctions::isUpperCase (prev) && juce::CharacterFunctions::isLowerCase (next)));
+                    if (digitTurn || camel)
+                        flush();
+                }
+                word += juce::String::charToString (c);
+            }
+            flush();
+            return words;
+        }
+
+        bool says (const juce::StringArray& words, std::initializer_list<const char*> vocabulary)
+        {
+            for (const auto& w : words)
+                for (auto* v : vocabulary)
+                {
+                    const juce::String term (v);
+                    if (w == term || (term.length() >= 4 && w.startsWith (term)))
+                        return true;
+                }
+            return false;
+        }
+
+        /** The drums a name names. Hats count as open or closed only when the
+            name says which; otherwise as both. */
+        std::vector<DrumRole> drumsNamed (const juce::String& fileName)
+        {
+            const auto w = wordsOf (juce::File::createFileWithoutCheckingPath ("/" + fileName).getFileNameWithoutExtension());
+            std::vector<DrumRole> named;
+            const auto add = [&] (DrumRole r, std::initializer_list<const char*> v) { if (says (w, v)) named.push_back (r); };
+
+            add (DrumRole::kick,   { "kick", "kik", "bd", "bassdrum" });
+            add (DrumRole::sub,    { "sub", "bass" });
+            add (DrumRole::snare,  { "snare", "snr", "sd" });
+            add (DrumRole::clap,   { "clap", "clp", "snap" });
+            add (DrumRole::rim,    { "rim", "rims", "rimshot", "sidestick" });
+            add (DrumRole::tom,    { "tom", "toms", "tomtom" });
+            add (DrumRole::cymbal, { "cymbal", "cym", "crash", "ride", "china", "splash" });
+            add (DrumRole::shaker, { "shaker", "shk", "tamb", "maraca" });
+            add (DrumRole::perc,   { "perc", "conga", "bongo", "cowbell", "clave", "woodblock", "tabla", "timbale", "agogo", "guiro" });
+            add (DrumRole::fx,     { "fx", "sfx", "impact", "riser", "sweep", "zap", "laser", "noise" });
+
+            if (says (w, { "hat", "hats", "hh", "hihat", "chh", "ohh" }))
+            {
+                const bool open = says (w, { "open", "opn", "op", "ohh" });
+                const bool closed = says (w, { "closed", "cl", "chh" });
+                if (open || ! closed) named.push_back (DrumRole::hatOpen);
+                if (closed || ! open) named.push_back (DrumRole::hatClosed);
+            }
+            return named;
         }
 
         juce::String ownershipText (const juce::String& ownership)
@@ -109,6 +179,12 @@ namespace discover
             query << " AND (\"tag:" << words << "\" OR \"" << words << "\")";
         // Grouped from the right, as Loopcloud reads it: role AND (style AND one-shot).
         return query + " AND \"tag:One Shots\"";
+    }
+
+    bool LoopcloudSource::nameFits (DrumRole role, const juce::String& fileName)
+    {
+        const auto named = drumsNamed (fileName);
+        return named.empty() || std::find (named.begin(), named.end(), role) != named.end();
     }
 
     LoopcloudSource::Features LoopcloudSource::featuresFrom (const juce::var& attributes)
@@ -361,6 +437,9 @@ namespace discover
                 return { {}, error };
 
             auto sounds = parseItems (response.json);
+            sounds.erase (std::remove_if (sounds.begin(), sounds.end(),
+                                          [&] (const SoundRef& s) { return ! nameFits (role, s.name); }),
+                          sounds.end());
             if (response.json.getArray() == nullptr || response.json.getArray()->isEmpty())
                 break;
 
@@ -463,7 +542,7 @@ namespace discover
                 break;
 
             for (auto& s : parseItems (response.json))
-                if ((int) pool.size() < poolSize)
+                if ((int) pool.size() < poolSize && nameFits (role, s.name))
                     pool.push_back (s);
         }
 

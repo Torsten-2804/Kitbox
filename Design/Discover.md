@@ -122,12 +122,21 @@ shows:
 - **Words match inside names.** "rim" found `GrimeBass`, so name words need
   exclusions; tags do not have that problem. Kits also carry silent
   fillers (`Empty.wav`), which Discover now skips by name.
-- **Own files are the open question.** Every role search asks for
-  `"tag:One Shots"`. Whether Loopcloud gives a user's imported folders that
-  tag (and Instruments tags, and an analysis) decides whether they show up
-  at all; the probe's "Your own files" section answers it. Analyses
-  Loopcloud has not made yet are no longer kept on disk as missing: a
-  library just added is analysed in Loopcloud's own time.
+- **Own files are tagged by machine - well, not perfectly.** With an
+  Ableton and a Maschine library imported (2026-12-03), 18045 own files
+  had a drum word in the name: 17257 tagged One Shots, 17988 with an
+  Instruments tag, 26 with no tags; every one asked was analysed. So the
+  role searches find them: Kick 7290, Snare 6271, Hat 5604 (97 % own).
+  But the machine tags are wrong often enough to hear: "F9 TK Closed Hat
+  87" under Open Hi Hat, "Clap Stargate" under Crash, "Synth_Bass_04d"
+  under Tom. Discover now lets the name overrule the tag
+  (`LoopcloudSource::nameFits`): a file whose name says another drum is
+  passed by; a name that says none is left to the tag. Some tags arrive
+  with no category (`INVALID <id>`).
+  Analyses Loopcloud has not made yet are not kept on disk as missing.
+- **A big library makes the pool the limit.** 160 of 7290 kicks is a 2 %
+  sample; Vary's nearest neighbours are the nearest in that sample. The
+  slowest search took 1 s with the bigger library.
 - **The user's library only.** Bought packs, own files, cloud storage - not
   the store. A random kit from what you own is useful; discovery of what you
   do not own yet, which is the point of the dice for a store, is not
@@ -153,7 +162,9 @@ reach, not speed.
    query) and a distance. Needed for the store; for the library it would
    replace a pool of 160 with the whole library.
 3. Tag search that is exact, or documented as including related tags;
-   whole-word matching for names.
+   whole-word matching for names. For machine tags on imported files:
+   say which tags are machine-made (and how sure), so a client can weigh
+   them against the name; and no tags without a category (`INVALID`).
 4. Paging documented (pages grow: 8, 248, 871), or a page size parameter.
 5. The `audio_` attributes in search results (or a batch `info`).
 6. More than one search at a time per tool, or a batch search.
