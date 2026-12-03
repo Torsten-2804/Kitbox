@@ -8,7 +8,11 @@
 //              a random page of the results, a random sound from it
 //    similar   GET /apiv2/search/?similar_to=<id>&similarity_space=<space>
 //              the same filter; results come nearest first with
-//              distance_to_target
+//              distance_to_target. Where the service answers that with a
+//              server error, the next simpler form is tried and kept: without
+//              the distance field, without the filter (Discover filters by
+//              duration itself), the sound's own /similar/ resource, and that
+//              in the default space. The log names the form that answered.
 //    fetch     the sound's preview (preview-hq-ogg, ~192 kbps) from Freesound's
 //              CDN into a cache folder. Previews need no OAuth login and do not
 //              count against the 500 original downloads a day.
@@ -23,6 +27,8 @@
 #include "ApiLog.h"
 #include "SampleSource.h"
 
+#include <atomic>
+#include <functional>
 #include <map>
 #include <mutex>
 
@@ -65,7 +71,12 @@ namespace discover
             juce::String error;
         };
 
-        Response get (const juce::String& operation, const juce::StringPairArray& parameters);
+        Response get (const juce::String& operation, const juce::String& path,
+                      const juce::StringPairArray& parameters);
+
+        /** The forms of a similarity request, fullest first. */
+        enum SimilarForm { searchFull, searchNoDistance, searchUnfiltered, soundSimilar, soundSimilarDefault, numSimilarForms };
+        static const char* similarFormName (int form);
         static std::vector<SoundRef> parseResults (const juce::var& json);
         static std::optional<SourceError> errorFrom (const Response& response);
 
@@ -75,5 +86,18 @@ namespace discover
 
         mutable std::mutex lock;
         std::map<juce::String, int> resultCounts;   // by query: how many pages a random pick may draw from
+        std::atomic<int> similarForm { searchFull };  // the fullest form the service has answered
+
+    public:
+        /** For the log and the tests: the form Vary currently asks in. */
+        int getSimilarForm() const noexcept { return similarForm.load(); }
+
+        /** For the tests: answers in place of the network. Gets the full URL,
+            fills the body, returns the HTTP status. */
+        using Transport = std::function<int (const juce::URL& url, juce::String& body)>;
+        void setTransportForTests (Transport t) { transport = std::move (t); }
+
+    private:
+        Transport transport;
     };
 }

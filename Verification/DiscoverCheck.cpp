@@ -319,6 +319,72 @@ namespace
                rig.discovery->getStatus());
     }
 
+    /** Freesound's similarity search, with the network replaced: the service
+        fails on some forms of the question, and Vary has to find the one it
+        answers - once, not on every click. */
+    void checkFreesoundForms()
+    {
+        const auto folder = juce::File::createTempFile ("discover-forms");
+        FreesoundSource fs ("key", folder);
+
+        // A seed, a near kick, a sound too long for a kick and one excluded.
+        const juce::String results = R"({"count": 4, "results": [
+            {"id": 1, "name": "seed", "duration": 0.4, "previews": {"preview-hq-ogg": "u1"}},
+            {"id": 2, "name": "near", "duration": 0.5, "previews": {"preview-hq-ogg": "u2"}},
+            {"id": 3, "name": "long", "duration": 9.0, "previews": {"preview-hq-ogg": "u3"}},
+            {"id": 4, "name": "gone", "duration": 0.3, "previews": {"preview-hq-ogg": "u4"}}]})";
+
+        juce::StringArray asked;
+        int failFrom = 500;   // status for the forms that fail
+        fs.setTransportForTests ([&] (const juce::URL& url, juce::String& body)
+        {
+            const auto full = url.toString (true);
+            asked.add (full);
+            // The service fails whenever the filter is part of the question.
+            if (full.contains ("filter="))
+            {
+                body = R"({"detail": "There was a problem performing your search, please try again later."})";
+                return failFrom;
+            }
+            body = results;
+            return 200;
+        });
+
+        SoundRef seed;
+        seed.id = "1";
+        SearchOptions options;
+        options.excludeIds.add ("4");
+
+        auto first = fs.similar (seed, DrumRole::kick, options, 30);
+        check (! first.error, "a server error on the full form is not the end", first.error ? first.error->message : juce::String());
+        check (fs.getSimilarForm() == 2, "the first form without the filter answers", juce::String (fs.getSimilarForm()));
+        check (asked.size() == 3, "after two failed forms", juce::String (asked.size()));
+        check (first.value.size() == 1 && first.value[0].id == "2",
+               "seed, excluded and too long for a kick are dropped here", juce::String ((int) first.value.size()));
+        check (! asked[2].contains ("filter=") && asked[2].contains ("similar_to=1"), "the unfiltered form", asked[2]);
+
+        asked.clear();
+        fs.similar (seed, DrumRole::kick, options, 30);
+        check (asked.size() == 1, "the next Vary asks in the form that answered, once", juce::String (asked.size()));
+
+        fs.setSimilaritySpace ("freesound_classic");
+        check (fs.getSimilarForm() == 0, "another space starts from the full form again");
+
+        // The rate limit is not about the form: no stepping down.
+        failFrom = 429;
+        asked.clear();
+        auto limited = fs.similar (seed, DrumRole::kick, options, 30);
+        check (limited.error && limited.error->httpStatus == 429, "a 429 comes back as it is");
+        check (asked.size() == 1 && fs.getSimilarForm() == 0, "and costs one request, form unchanged");
+
+        // Everything fails: the last form's error comes back.
+        fs.setTransportForTests ([&] (const juce::URL&, juce::String& body) { body = "{}"; return 503; });
+        auto down = fs.similar (seed, DrumRole::kick, options, 30);
+        check (down.error && down.error->httpStatus == 503, "a service down for every form says so");
+
+        folder.deleteRecursively();
+    }
+
     void checkForgetAndRoles()
     {
         Rig rig;
@@ -406,6 +472,7 @@ int main (int argc, char** argv)
         std::printf ("History...\n");     checkHistory();
         std::printf ("Cache...\n");       checkCache();
         std::printf ("Failures...\n");    checkFailures();
+        std::printf ("Freesound forms...\n"); checkFreesoundForms();
         std::printf ("Roles...\n");       checkForgetAndRoles();
         std::printf ("State...\n");       checkState();
     }

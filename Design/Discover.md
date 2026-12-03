@@ -55,6 +55,19 @@ meant for this.
 8. **Login without a browser redirect** in a plugin window: a device code,
    or the OAuth flow Freesound's own plugin clients use (SIFT).
 
+## Findings
+
+- **2026-12-03, first Vary on the Mac:** every similarity search came back
+  `HTTP 500 - There was a problem performing your search` (0 of 16 pads),
+  while plain searches (Random) worked with the same key. Freesound now
+  steps down through simpler forms of the question when one fails with a
+  server error, and keeps the first that answers; `api-log.csv` names it
+  (`similar`, `similar-nodistance`, `similar-unfiltered`, `similar-sound`,
+  `similar-sound-default`). `Scripts/freesound_probe.sh` asks every form
+  once and prints only the status codes. For the Loopcloud requirements:
+  similarity has to be as dependable as search - a Vary button that fails
+  half the time is no Vary button.
+
 ## What to measure
 
 `api-log.csv` (Settings > Show API Log) has a row per request: time,

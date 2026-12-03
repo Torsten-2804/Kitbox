@@ -45,14 +45,20 @@ namespace discover
 
     void FreesoundSource::setApiKey (const juce::String& newKey)
     {
-        const std::lock_guard<std::mutex> guard (lock);
-        key = newKey.trim();
+        {
+            const std::lock_guard<std::mutex> guard (lock);
+            key = newKey.trim();
+        }
+        similarForm = searchFull;
     }
 
     void FreesoundSource::setSimilaritySpace (const juce::String& newSpace)
     {
-        const std::lock_guard<std::mutex> guard (lock);
-        space = newSpace;
+        {
+            const std::lock_guard<std::mutex> guard (lock);
+            space = newSpace;
+        }
+        similarForm = searchFull;   // another space, another chance for the full form
     }
 
     juce::String FreesoundSource::getSimilaritySpace() const
@@ -67,7 +73,8 @@ namespace discover
     }
 
     //==============================================================================
-    FreesoundSource::Response FreesoundSource::get (const juce::String& operation, const juce::StringPairArray& parameters)
+    FreesoundSource::Response FreesoundSource::get (const juce::String& operation, const juce::String& path,
+                                                    const juce::StringPairArray& parameters)
     {
         juce::String token;
         {
@@ -75,7 +82,7 @@ namespace discover
             token = key;
         }
 
-        juce::URL url (juce::String (apiRoot) + "search/");
+        juce::URL url (juce::String (apiRoot) + path);
         for (const auto& name : parameters.getAllKeys())
             url = url.withParameter (name, parameters[name]);
 
@@ -88,7 +95,9 @@ namespace discover
                            .withStatusCode (&response.status);
 
         juce::String body;
-        if (auto stream = url.createInputStream (options))
+        if (transport)
+            response.status = transport (url, body);
+        else if (auto stream = url.createInputStream (options))
             body = stream->readEntireStreamAsString();
         else
             response.error = "No connection to freesound.org";
@@ -163,7 +172,7 @@ namespace discover
         p.set ("page_size", juce::String (pageSize));
         p.set ("page", juce::String (page));
 
-        const auto response = get ("random", p);
+        const auto response = get ("random", "search/", p);
         if (auto error = errorFrom (response))
             return { {}, error };
 
@@ -184,33 +193,90 @@ namespace discover
         return { sounds[(size_t) rng.nextInt ((int) sounds.size())], {} };
     }
 
+    const char* FreesoundSource::similarFormName (int form)
+    {
+        switch (form)
+        {
+            case searchFull:          return "similar";
+            case searchNoDistance:    return "similar-nodistance";
+            case searchUnfiltered:    return "similar-unfiltered";
+            case soundSimilar:        return "similar-sound";
+            case soundSimilarDefault: return "similar-sound-default";
+            default:                  break;
+        }
+        return "similar";
+    }
+
     Outcome<std::vector<SoundRef>> FreesoundSource::similar (const SoundRef& seed, DrumRole role,
                                                              const SearchOptions& options, int count)
     {
-        juce::StringPairArray p;
-        p.set ("similar_to", seed.id);
-        p.set ("similarity_space", getSimilaritySpace());
-        if (options.style.isNotEmpty())
-            p.set ("query", options.style);
-        p.set ("filter", filterFor (role));
-        p.set ("fields", juce::String (fields) + ",distance_to_target");
-        p.set ("page_size", juce::String (juce::jlimit (1, 150, count + 1)));   // +1: the seed itself may come first
+        const auto maxSeconds = info (role).maxSeconds;
+        std::optional<SourceError> lastError;
 
-        const auto response = get ("similar", p);
-        if (auto error = errorFrom (response))
-            return { {}, error };
+        for (int form = similarForm.load(); form < numSimilarForms; ++form)
+        {
+            // Without the server-side filter the role's long sounds come back
+            // too; ask for more and drop them here.
+            const bool filtered = form <= searchNoDistance;
+            const int wanted = filtered ? count + 1 : count * 3 + 1;   // +1: the seed itself may come first
 
-        auto sounds = parseResults (response.json);
-        sounds.erase (std::remove_if (sounds.begin(), sounds.end(), [&] (const SoundRef& s)
-                                      {
-                                          return s.id == seed.id || options.excludeIds.contains (s.id);
-                                      }),
-                      sounds.end());
+            juce::StringPairArray p;
+            juce::String path = "search/";
 
-        if ((int) sounds.size() > count)
-            sounds.resize ((size_t) count);
+            if (form <= searchUnfiltered)
+            {
+                p.set ("similar_to", seed.id);
+                p.set ("similarity_space", getSimilaritySpace());
+                if (filtered)
+                {
+                    if (options.style.isNotEmpty())
+                        p.set ("query", options.style);
+                    p.set ("filter", filterFor (role));
+                }
+            }
+            else
+            {
+                path = "sounds/" + seed.id + "/similar/";
+                if (form == soundSimilar)
+                    p.set ("similarity_space", getSimilaritySpace());
+            }
 
-        return { sounds, {} };
+            p.set ("fields", form == searchFull ? juce::String (fields) + ",distance_to_target" : juce::String (fields));
+            p.set ("page_size", juce::String (juce::jlimit (1, 150, wanted)));
+
+            const auto response = get (similarFormName (form), path, p);
+
+            if (auto error = errorFrom (response))
+            {
+                // A server error is the service failing on this form of the
+                // question: step down to the next and stay there. Anything
+                // else - the rate limit, a bad key, no connection - is not
+                // about the form.
+                if (response.status >= 500 && form + 1 < numSimilarForms)
+                {
+                    auto expected = form;
+                    similarForm.compare_exchange_strong (expected, form + 1);
+                    lastError = error;
+                    continue;
+                }
+                return { {}, error };
+            }
+
+            auto sounds = parseResults (response.json);
+            sounds.erase (std::remove_if (sounds.begin(), sounds.end(), [&] (const SoundRef& s)
+                                          {
+                                              return s.id == seed.id || options.excludeIds.contains (s.id)
+                                                  || (! filtered && (s.duration < 0.02 || s.duration > maxSeconds));
+                                          }),
+                          sounds.end());
+
+            if ((int) sounds.size() > count)
+                sounds.resize ((size_t) count);
+
+            return { sounds, {} };
+        }
+
+        return { {}, lastError };
     }
 
     Outcome<juce::File> FreesoundSource::fetch (const SoundRef& sound)
