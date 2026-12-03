@@ -232,6 +232,15 @@ namespace
             const auto sample = restored.getPadSample (0);
             check (sample != nullptr && sample->getName() == "Dusty Kick", "Discover: an Ogg Vorbis preview loads onto a pad",
                    sample != nullptr ? sample->getName() : juce::String ("(empty)"));
+
+            // On a pad set to SYN (Auto), a discovered sound still plays as
+            // itself: the pad goes back to its sample and nothing is fitted.
+            restored.setPadSource (0, PadSource::automatic);
+            restored.loadDiscovered (0, ogg);
+            for (int wait = 0; wait < 100 && restored.isPadLoading (0); ++wait)
+                pump (50);
+            check (restored.getPadSource (0) == PadSource::sample, "Discover: a found sound turns SYN off on its pad");
+            check (restored.getFitProgress (0) < 0.0f && ! restored.isPadSynth (0), "and starts no fit");
             folder.deleteRecursively();
         }
 

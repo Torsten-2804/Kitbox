@@ -975,6 +975,13 @@ void KitboxProcessor::loadDiscovered (int pad, const juce::File& file)
     if (pad < 0 || pad >= KitParams::numPads)
         return;
 
+    // Discover is for hearing what the service found: the pad plays the
+    // sample, not Transmute's synth of it. A pad left on Auto would play the
+    // preview for a moment and then its synth - after every Random, Vary and
+    // Undo, each one a new fit. SYN is a choice made afterwards, per pad.
+    if (padSource[(size_t) pad] != PadSource::sample)
+        setPadSource (pad, PadSource::sample);
+
     ++loadingCount[(size_t) pad];
     padErrors[(size_t) pad].clear();
     loader.add (pad, file);

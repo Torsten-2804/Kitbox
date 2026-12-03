@@ -191,6 +191,10 @@ public:
     /** Where previews are cached and the API log is written. */
     static juce::File discoverFolder();
 
+    /** A discovered sound onto a pad: a load that does not forget it, with
+        SYN off on that pad. Discover's loader; public for the tests. */
+    void loadDiscovered (int pad, const juce::File& file);
+
     //==============================================================================
     juce::AudioProcessorValueTreeState parameters;
 
@@ -213,8 +217,6 @@ private:
     juce::Result applyKit (const KitFile::Contents& kit);
     /** The parameter state with Discover's pads in it, as sessions and kits keep it. */
     juce::ValueTree stateForSaving();
-    /** A discovered sound onto a pad: a load that does not forget it. */
-    void loadDiscovered (int pad, const juce::File& file);
     KitFile::Synths synthsForSaving() const;
 
     /** Puts `sample` on the engine for the pad, keeping the pool's books. */
