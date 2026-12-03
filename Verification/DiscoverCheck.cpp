@@ -427,7 +427,7 @@ namespace
         {
             juce::DynamicObject::Ptr o = new juce::DynamicObject();
             o->setProperty ("uuid", uuidFor (n));
-            o->setProperty ("name", name.isNotEmpty() ? name : "Hit " + juce::String (n) + ".wav");
+            o->setProperty ("name", name.isNotEmpty() ? name : "Kick " + juce::String (n) + ".wav");
             o->setProperty ("isAudio", audio);
             o->setProperty ("ownership", "BoughtContent");
             o->setProperty ("productId", 2064);
@@ -519,7 +519,6 @@ namespace
                         items.add (item (n));
                     items.add (item (99, false));               // artwork: not a sound
                     items.add (item (98, true, "Empty.wav"));   // a kit's silent filler
-                    items.add (item (97, true, "Snare 97.wav")); // tagged as the role, named another
                 }
                 return reply (out, juce::var (items), 200);
             }
@@ -561,7 +560,7 @@ namespace
         check (fake.noticeWhileAsking.contains ("Allow Kitbox"), "while it waits, the panel says what to do", fake.noticeWhileAsking);
         check (lc->getNotice().isEmpty(), "and stops saying it once answered");
         check (tokens == juce::StringArray { "t0k3n" }, "the token goes to the plugin to keep", tokens.joinIntoString (","));
-        check (first.value.source == "loopcloud" && first.value.name.startsWith ("Hit") && ! first.value.name.endsWith (".wav"),
+        check (first.value.source == "loopcloud" && first.value.name.startsWith ("Kick") && ! first.value.name.endsWith (".wav"),
                "a library item becomes a sound, named without its extension", first.value.name);
         check (fake.queries[0] == LoopcloudSource::queryFor (DrumRole::kick, {}) && fake.queries[0].contains ("\"tag:One Shots\""),
                "searched by role, one-shots only", fake.queries[0]);
@@ -596,7 +595,6 @@ namespace
         check (! ids.contains (FakeLoopcloud::uuidFor (17)), "without what is too long for the role");
         check (! ids.contains (FakeLoopcloud::uuidFor (99)), "without artwork");
         check (! ids.contains (FakeLoopcloud::uuidFor (98)), "without a kit's silent filler");
-        check (! ids.contains (FakeLoopcloud::uuidFor (97)), "without what its name says is another drum");
 
         const auto infos = fake.calls["info"];
         lc->similar (seed, DrumRole::kick, {}, 30);
@@ -669,34 +667,6 @@ namespace
             check (depth == 0 && lowest == 0 && quotes % 2 == 0,
                    juce::String ("the ") + info (role).label + " query is well formed", q);
         }
-
-        // Names from a probed library, where Loopcloud's machine tags put
-        // them under the wrong pad.
-        const struct { DrumRole role; const char* name; bool fits; } names[] = {
-            { DrumRole::hatOpen,   "F9 TK Closed Hat 87.wav",           false },
-            { DrumRole::hatClosed, "F9 TK Closed Hat 87.wav",           true  },
-            { DrumRole::hatOpen,   "LCD2_OpenHH_84.wav",                true  },
-            { DrumRole::hatClosed, "LCD2_OpenHH_84.wav",                false },
-            { DrumRole::hatOpen,   "SC_HIHAT_03.wav",                   true  },   // says neither: the tag decides
-            { DrumRole::hatClosed, "mHH Bro3.wav",                      true  },
-            { DrumRole::tom,       "Synth_Bass_04d.wav",                false },
-            { DrumRole::tom,       "Perc VD 35.wav",                    false },
-            { DrumRole::cymbal,    "Clap Stargate.wav",                 false },
-            { DrumRole::shaker,    "08_F9 Origins Mini Hat.wav",        false },
-            { DrumRole::sub,       "Conga_DX808Ton_014x_D#2.wav",       false },
-            { DrumRole::sub,       "F9 TK Ana Bass 5 F#2.wav",          true  },
-            { DrumRole::clap,      "wasc_bonus_snare_noise.wav",        false },
-            { DrumRole::rim,       "F9 TK Single Clap 15.wav",          false },
-            { DrumRole::rim,       "wasc_sp12_perc_grimehat.wav",       false },
-            { DrumRole::fx,        "F9 Zuess Complex Crash 12.wav",     false },
-            { DrumRole::perc,      "F9 21CB Zap 7-F#2-127-2ZZN.wav",    false },
-            { DrumRole::kick,      "Klp05Kik.wav",                      true  },
-            { DrumRole::snare,     "SDClap_VinylMonkeyBizz.wav",        true  },
-            { DrumRole::snare,     "TempleDrum_Vinyl_70s_5.wav",        true  },   // names no drum
-        };
-        for (const auto& n : names)
-            check (LoopcloudSource::nameFits (n.role, n.name) == n.fits,
-                   juce::String (n.name) + (n.fits ? " fits " : " does not fit ") + info (n.role).label);
 
         check (LoopcloudSource::queryFor (DrumRole::snare, "trap") == "(tag:Snare OR snare) AND (\"tag:trap\" OR \"trap\") AND \"tag:One Shots\"",
                "a style narrows by tag or name", LoopcloudSource::queryFor (DrumRole::snare, "trap"));
@@ -804,25 +774,6 @@ int main (int argc, char** argv)
     if (argc > 1 && juce::String (argv[1]) == "--live")
     {
         live();
-    }
-    else if (argc > 1 && juce::String (argv[1]) == "--loopcloud-name-fits")
-    {
-        // For Scripts/loopcloud_probe.py: reads "label<tab>file name" lines,
-        // answers 1 where the plugin keeps the sound for that pad, 0 where not.
-        char line[4096];
-        while (std::fgets (line, sizeof (line), stdin) != nullptr)
-        {
-            const auto text = juce::String::fromUTF8 (line).trimEnd();
-            const auto label = text.upToFirstOccurrenceOf ("\t", false, false);
-            auto role = DrumRole::none;
-            for (auto r : allRoles)
-                if (label == info (r).label)
-                    role = r;
-            std::printf ("%d\n", role != DrumRole::none
-                                     && LoopcloudSource::nameFits (role, text.fromFirstOccurrenceOf ("\t", false, false)) ? 1 : 0);
-        }
-        juce::MessageManager::deleteInstance();
-        return 0;
     }
     else if (argc > 1 && juce::String (argv[1]) == "--loopcloud-queries")
     {

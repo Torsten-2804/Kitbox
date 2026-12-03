@@ -73,12 +73,6 @@ namespace discover
         using Features = std::vector<double>;
         static Features featuresFrom (const juce::var& attributes);
 
-        /** False when the file's name says it is another drum than `role`
-            ("Closed Hat" found as an open hat). Loopcloud tags imported files
-            by machine, and gets some wrong; where the name names a drum, the
-            name wins. A name that names none leaves it to the tag. */
-        static bool nameFits (DrumRole role, const juce::String& fileName);
-
         //==============================================================================
         /** For the tests: answers in place of the network. Gets the URL and
             the POST body (empty for a GET), fills the reply, returns the HTTP

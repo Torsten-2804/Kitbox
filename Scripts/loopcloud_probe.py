@@ -145,19 +145,6 @@ def role_queries():
 OWNERSHIP = {"BoughtContent": "bought", "UserContent": "your files", "CloudStorage": "cloud storage"}
 
 
-def name_fits(pairs):
-    """Which (role, file name) pairs the built plugin keeps, or None without a build."""
-    if not pairs:
-        return []
-    try:
-        lines = "".join(f"{role}\t{name}\n" for role, name in pairs)
-        out = subprocess.run([str(DISCOVER_CHECK), "--loopcloud-name-fits"], input=lines,
-                             capture_output=True, text=True, timeout=60).stdout.split()
-        return [answer == "1" for answer in out] if len(out) == len(pairs) else None
-    except (OSError, subprocess.SubprocessError):
-        return None
-
-
 def tag_parts(tag):
     """(category, name) of a tag, whatever shape the API sends it in."""
     if isinstance(tag, dict):
@@ -232,18 +219,8 @@ def main():
             found += [item for item in items if item.get("isAudio")]
         more = "+" if pages == 10 else " "
         own = sum(1 for item in found if item.get("ownership") == "UserContent")
-        fits = name_fits([(role, item["name"]) for item in found])
-        if fits is None:
-            kept, dropped = found, []
-            note = ""
-        else:
-            kept = [item for item, ok in zip(found, fits) if ok]
-            dropped = [item for item, ok in zip(found, fits) if not ok]
-            note = f", {len(kept)} kept by name"
-        examples = ", ".join(item["name"] for item in kept[:4])
-        print(f"  {role:<9} {len(found):>4}{more} ({own} own{note})  {examples}")
-        if dropped:
-            print(f"  {'':<9} dropped, e.g.: " + ", ".join(item["name"] for item in dropped[:4]))
+        examples = ", ".join(item["name"] for item in found[:4])
+        print(f"  {role:<9} {len(found):>4}{more} ({own:>4} own)  {examples}")
         uuids += [item["uuid"] for item in found[:3]]
 
     # 3. Your own files: do they carry the tags and analyses the searches need?

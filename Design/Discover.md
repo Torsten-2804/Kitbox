@@ -129,14 +129,17 @@ shows:
   role searches find them: Kick 7290, Snare 6271, Hat 5604 (97 % own).
   But the machine tags are wrong often enough to hear: "F9 TK Closed Hat
   87" under Open Hi Hat, "Clap Stargate" under Crash, "Synth_Bass_04d"
-  under Tom. Discover now lets the name overrule the tag
-  (`LoopcloudSource::nameFits`): a file whose name says another drum is
-  passed by; a name that says none is left to the tag. Some tags arrive
-  with no category (`INVALID <id>`).
-  Analyses Loopcloud has not made yet are not kept on disk as missing.
+  under Tom. Checked against the file names, 12-42 % of a pad's results
+  named another drum. Discover does not correct that: it is a test of the
+  API, and what the API returns is what it plays. Some tags arrive with no
+  category (`INVALID <id>`). Analyses Loopcloud has not made yet are not
+  kept on disk as missing.
 - **A big library makes the pool the limit.** 160 of 7290 kicks is a 2 %
   sample; Vary's nearest neighbours are the nearest in that sample. The
   slowest search took 1 s with the bigger library.
+- **The app already has the similarity search.** Loopcloud's own "Similar
+  to <sample>" finds sounds by sound across My Sounds (and Store), narrowed
+  by tags, ranked by similarity. Exposing that is request 1 below.
 - **The user's library only.** Bought packs, own files, cloud storage - not
   the store. A random kit from what you own is useful; discovery of what you
   do not own yet, which is the point of the dice for a store, is not
@@ -153,18 +156,15 @@ shows:
 
 ### Asked of the next version
 
-Reordered after the probe: the local routes are fast, so the gaps are in
-reach, not speed.
-
-1. Store search (or a flag for it), so Random and Vary can find what the
-   user does not own yet. The point of the dice for a store.
-2. `GET /item/<uuid>/similar` - nearest items, with a filter (the search's
-   query) and a distance. Needed for the store; for the library it would
-   replace a pool of 160 with the whole library.
+1. **Similarity search** - what the app's "Similar to <sample>" does, as a
+   route: nearest items to a uuid, narrowed by the search's query syntax,
+   ranked, with the similarity, in the library and in the store. Replaces
+   the client-side pool, and judges by sound alone.
+2. Store search (or a scope for it), so Random can find what the user does
+   not own yet.
 3. Tag search that is exact, or documented as including related tags;
-   whole-word matching for names. For machine tags on imported files:
-   say which tags are machine-made (and how sure), so a client can weigh
-   them against the name; and no tags without a category (`INVALID`).
+   whole-word matching for names. Machine tags on imported files marked as
+   such (and how sure), and no tags without a category (`INVALID`).
 4. Paging documented (pages grow: 8, 248, 871), or a page size parameter.
 5. The `audio_` attributes in search results (or a batch `info`).
 6. More than one search at a time per tool, or a batch search.
