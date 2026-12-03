@@ -154,6 +154,13 @@ shows:
   of WAV. Requirement 7: open for
   previews.
 
+### The yardstick: what a folder cannot do
+
+A plugin can already search a folder by file name. An API is worth using
+for what Loopcloud knows and a folder does not: how things sound. So the
+asks are weighed by that - similarity first, and later harmonic and
+rhythmic search - ahead of anything a file browser could also do.
+
 ### Asked of the next version
 
 1. **Similarity search** - what the app's "Similar to <sample>" does, as a
