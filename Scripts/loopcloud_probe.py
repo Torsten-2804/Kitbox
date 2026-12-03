@@ -8,7 +8,7 @@ Run it with Loopcloud running and logged in:
 It prints:
   - the tags of the one-shots, by category, in the library, with counts: the real
     names the pad roles should search for (LoopcloudSource.cpp guesses them);
-  - how many items a search page holds;
+  - how many of your own files carry the One Shots tag and an analysis;
   - per pad role, how many one-shots its search finds, with examples;
   - how long search, info and content take.
 
@@ -40,14 +40,14 @@ PROBE_TOKEN = Path.home() / ".kitbox-loopcloud-probe-token"
 # build's own (DiscoverCheck --loopcloud-queries) are used instead.
 ROLES = {
     'Kick': '(tag:Kick OR kick)',
-    '808': '(((tag:808 OR 808) AND (NOT tag:Tom) AND (NOT tom) AND (NOT tag:Snare) AND (NOT tag:Clap) AND (NOT tag:Cowbell) AND (NOT "tag:Closed Hi Hat") AND (NOT "tag:Open Hi Hat") AND (NOT hat) AND (NOT tag:Cymbal)) OR "tag:Synth Bass")',
+    '808': '(((tag:808 OR 808) AND (NOT tag:Tom) AND (NOT tom) AND (NOT tag:Snare) AND (NOT tag:Clap) AND (NOT tag:Cowbell) AND (NOT "tag:Closed Hi Hat") AND (NOT "tag:Open Hi Hat") AND (NOT hat) AND (NOT hh) AND (NOT tag:Cymbal)) OR "tag:Synth Bass")',
     'Tom': '(tag:Tom OR tom)',
     'Snare': '(tag:Snare OR snare)',
     'Clap': '(tag:Clap OR tag:Snap OR clap)',
     'Rim': '("tag:Rim Shot" OR rimshot OR (rim AND (NOT grime) AND (NOT prime) AND (NOT tag:Bass) AND (NOT "tag:Synth Bass")))',
-    'Hat': '("tag:Closed Hi Hat" OR ((hat OR hihat) AND (NOT "tag:Open Hi Hat") AND (NOT open) AND (NOT opn)))',
-    'Open Hat': '("tag:Open Hi Hat" OR ((hat OR hihat) AND (open OR opn)))',
-    'Cymbal': '((tag:Crash OR tag:Ride OR tag:Cymbal OR crash OR ride OR cymbal) AND (NOT "tag:Closed Hi Hat") AND (NOT "tag:Open Hi Hat") AND (NOT hat))',
+    'Hat': '("tag:Closed Hi Hat" OR ((hat OR hihat OR hh) AND (NOT "tag:Open Hi Hat") AND (NOT open) AND (NOT opn)))',
+    'Open Hat': '("tag:Open Hi Hat" OR ((hat OR hihat OR hh) AND (open OR opn)))',
+    'Cymbal': '((tag:Crash OR tag:Ride OR tag:Cymbal OR crash OR ride OR cymbal) AND (NOT "tag:Closed Hi Hat") AND (NOT "tag:Open Hi Hat") AND (NOT hat) AND (NOT hh))',
     'Shaker': '(tag:Shaker OR tag:Tambourine OR shaker OR tamb)',
     'Perc': '((tag:Percussion OR tag:Conga OR tag:Bongo OR tag:Cowbell OR perc) AND (NOT tag:Tom) AND (NOT tom) AND (NOT tag:Shaker) AND (NOT shaker) AND (NOT tag:Tambourine) AND (NOT tamb) AND (NOT tag:Clap) AND (NOT clap) AND (NOT "tag:Rim Shot") AND (NOT rimshot))',
     'FX': '(tag:Effects OR tag:Noise OR fx OR impact)',
@@ -142,6 +142,9 @@ def role_queries():
     return ROLES, "this script's"
 
 
+OWNERSHIP = {"BoughtContent": "bought", "UserContent": "your files", "CloudStorage": "cloud storage"}
+
+
 def tag_parts(tag):
     """(category, name) of a tag, whatever shape the API sends it in."""
     if isinstance(tag, dict):
@@ -175,6 +178,7 @@ def main():
     by_category = {}
     seen = 0
     example_tags = None
+    owners = Counter()
     for page in range(40):
         items, ms = search(token, ONE_SHOTS, page, seed=1, tags=True)
         search_ms.append(ms)
@@ -184,6 +188,7 @@ def main():
             if not item.get("isAudio"):
                 continue
             seen += 1
+            owners[item.get("ownership", "?")] += 1
             tags = item.get("tags") or []
             if tags and not example_tags:
                 example_tags = json.dumps(tags[:4])[:300]
@@ -192,31 +197,15 @@ def main():
                 by_category.setdefault(category, Counter())[name] += 1
         if seen >= 600:
             break
-    print(f"  {seen} one-shots read")
+    print(f"  {seen} one-shots read - " + ", ".join(f"{OWNERSHIP.get(o, o)} {n}" for o, n in owners.most_common()))
     print(f"  tags as sent: {example_tags or 'none - the search sent no tags'}")
     for category, counts in sorted(by_category.items(), key=lambda kv: -sum(kv[1].values())):
         shown = ", ".join(f"{name} {n}" for name, n in counts.most_common(40))
         print(f"  {category}: {shown}")
 
-    # 2. How big a page is - the plugin's Vary pool is read page by page.
-    print("\nPage sizes (items on pages 0-5):")
-    for label, query, seed in (("one-shots, random order", ONE_SHOTS, 1),
-                               ("one-shots, no seed", ONE_SHOTS, None),
-                               ("Kick, random order", f"(tag:Kick OR kick) AND {ONE_SHOTS}", 7),
-                               ("Kick, no seed", f"(tag:Kick OR kick) AND {ONE_SHOTS}", None),
-                               ("tag:Kick only, random order", f"tag:Kick AND {ONE_SHOTS}", 7)):
-        sizes = []
-        for page in range(6):
-            items, ms = search(token, query, page, seed)
-            search_ms.append(ms)
-            sizes.append(len(items))
-            if not items:
-                break
-        print(f"  {label:<28} {sizes}")
-
-    # 3. What each pad role finds.
+    # 2. What each pad role finds.
     roles, whose = role_queries()
-    print(f"\nPad roles, {whose} searches (up to 10 pages of a random order):")
+    print(f"\nPad roles, {whose} searches (up to 10 pages of a random order; own = your files):")
     uuids = []
     for role, terms in roles.items():
         query = f"{terms} AND {ONE_SHOTS}"
@@ -229,9 +218,42 @@ def main():
             pages += 1
             found += [item for item in items if item.get("isAudio")]
         more = "+" if pages == 10 else " "
+        own = sum(1 for item in found if item.get("ownership") == "UserContent")
         examples = ", ".join(item["name"] for item in found[:4])
-        print(f"  {role:<9} {len(found):>4}{more} in {pages:>2} pages  {examples}")
+        print(f"  {role:<9} {len(found):>4}{more} ({own:>4} own)  {examples}")
         uuids += [item["uuid"] for item in found[:3]]
+
+    # 3. Your own files: do they carry the tags and analyses the searches need?
+    print("\nYour own files with a drum word in the name (no One Shots filter):")
+    words = "kick OR snare OR hat OR hihat OR clap OR tom OR perc OR shaker OR cymbal OR crash OR ride"
+    own, pages = [], 0
+    for page in range(10):
+        items, ms = search(token, f"({words})", page, seed=3, tags=True)
+        search_ms.append(ms)
+        if not items:
+            break
+        pages += 1
+        own += [i for i in items if i.get("isAudio") and i.get("ownership") == "UserContent"]
+    if not own:
+        print("  none found - not imported yet, or Loopcloud has not indexed them")
+    else:
+        def has(item, category, name=None):
+            return any(tag_parts(t)[0] == category and (name is None or tag_parts(t)[1] == name)
+                       for t in item.get("tags") or [])
+        n = len(own)
+        print(f"  {n} found in {pages} pages")
+        print(f"  tagged One Shots {sum(has(i, 'Content Types', 'One Shots') for i in own)}, "
+              f"Loops {sum(has(i, 'Content Types', 'Loops') for i in own)}, "
+              f"with any Instruments tag {sum(has(i, 'Instruments') for i in own)}, "
+              f"with no tags at all {sum(not i.get('tags') for i in own)}")
+        missing = [i["name"] for i in own if not has(i, "Content Types", "One Shots")][:6]
+        if missing:
+            print("  not tagged One Shots, e.g.: " + ", ".join(missing))
+        sample = own[:30]
+        done = sum(1 for i in sample
+                   if float(call_json(f"/item/{i['uuid']}/info", token)[0].get("attributes", {})
+                            .get("audio_analysisVersion", "0") or 0) > 0)
+        print(f"  analysed by Loopcloud: {done} of {len(sample)} asked")
 
     # 4. Timing.
     info_ms = []

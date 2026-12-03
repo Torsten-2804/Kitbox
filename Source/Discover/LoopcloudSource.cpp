@@ -35,18 +35,19 @@ namespace discover
             {
                 case DrumRole::kick:      return "(tag:Kick OR kick)";
                 case DrumRole::sub:       return "(((tag:808 OR 808)" + without ({ "tag:Tom", "tom", "tag:Snare", "tag:Clap", "tag:Cowbell",
-                                                                                   closedHat, openHat, "hat", "tag:Cymbal" })
+                                                                                   closedHat, openHat, "hat", "hh", "tag:Cymbal" })
                                                  + ") OR \"tag:Synth Bass\")";
                 case DrumRole::tom:       return "(tag:Tom OR tom)";
                 case DrumRole::snare:     return "(tag:Snare OR snare)";
                 case DrumRole::clap:      return "(tag:Clap OR tag:Snap OR clap)";
                 // Words match inside names: "rim" alone found GrimeBass.
                 case DrumRole::rim:       return "(\"tag:Rim Shot\" OR rimshot OR (rim" + without ({ "grime", "prime", "tag:Bass", "\"tag:Synth Bass\"" }) + "))";
-                case DrumRole::hatClosed: return "(" + juce::String (closedHat) + " OR ((hat OR hihat)"
+                // "hh": Maschine's ClosedHH, OpenHH.
+                case DrumRole::hatClosed: return "(" + juce::String (closedHat) + " OR ((hat OR hihat OR hh)"
                                                  + without ({ openHat, "open", "opn" }) + "))";
-                case DrumRole::hatOpen:   return "(" + juce::String (openHat) + " OR ((hat OR hihat) AND (open OR opn)))";
+                case DrumRole::hatOpen:   return "(" + juce::String (openHat) + " OR ((hat OR hihat OR hh) AND (open OR opn)))";
                 case DrumRole::cymbal:    return "((tag:Crash OR tag:Ride OR tag:Cymbal OR crash OR ride OR cymbal)"
-                                                 + without ({ closedHat, openHat, "hat" }) + ")";
+                                                 + without ({ closedHat, openHat, "hat", "hh" }) + ")";
                 case DrumRole::shaker:    return "(tag:Shaker OR tag:Tambourine OR shaker OR tamb)";
                 case DrumRole::perc:      return "((tag:Percussion OR tag:Conga OR tag:Bongo OR tag:Cowbell OR perc)"
                                                  + without ({ "tag:Tom", "tom", "tag:Shaker", "shaker", "tag:Tambourine", "tamb",
@@ -382,7 +383,7 @@ namespace discover
         for (const auto& line : lines)
         {
             const auto cells = juce::StringArray::fromTokens (line, ",", {});
-            if (cells.size() < 2)   // uuid and length; no measures for a sound never analysed
+            if (cells.size() < 3)   // no measures: not analysed then, maybe by now
                 continue;
             Analysis a;
             a.duration = cells[1].getDoubleValue();
@@ -424,7 +425,17 @@ namespace discover
             duration = attribute (attributes, "audio_fileDuration");
 
         auto features = featuresFrom (attributes);
-        storeFeatures (uuid, features, duration);   // an empty row too: not analysed, not asked again
+        if (features.empty())
+        {
+            // Loopcloud analyses new files in its own time (a library just
+            // added): not asked again this session, asked again the next.
+            const std::lock_guard<std::mutex> guard (lock);
+            analyses[uuid] = { features, duration };
+        }
+        else
+        {
+            storeFeatures (uuid, features, duration);
+        }
         return { features, {} };
     }
 

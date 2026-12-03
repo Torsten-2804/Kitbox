@@ -122,6 +122,12 @@ shows:
 - **Words match inside names.** "rim" found `GrimeBass`, so name words need
   exclusions; tags do not have that problem. Kits also carry silent
   fillers (`Empty.wav`), which Discover now skips by name.
+- **Own files are the open question.** Every role search asks for
+  `"tag:One Shots"`. Whether Loopcloud gives a user's imported folders that
+  tag (and Instruments tags, and an analysis) decides whether they show up
+  at all; the probe's "Your own files" section answers it. Analyses
+  Loopcloud has not made yet are no longer kept on disk as missing: a
+  library just added is analysed in Loopcloud's own time.
 - **The user's library only.** Bought packs, own files, cloud storage - not
   the store. A random kit from what you own is useful; discovery of what you
   do not own yet, which is the point of the dice for a store, is not

@@ -607,8 +607,10 @@ namespace
             fresh.source = &again;
             again.setTransportForTests ([&] (const juce::URL& u, const juce::String& b, juce::MemoryBlock& o) { return fresh (u, b, o); });
             auto later = again.similar (seed, DrumRole::kick, {}, 30);
-            check (later.ok() && ! later.value.empty() && fresh.calls["info"] == 0,
-                   "the next session finds the analyses on disk", juce::String (fresh.calls["info"]));
+            // All but kick 13's: what Loopcloud had not analysed is asked again.
+            check (later.ok() && ! later.value.empty() && fresh.calls["info"] == 1,
+                   "the next session finds the analyses on disk, and asks again about the one missing",
+                   juce::String (fresh.calls["info"]));
             check (fresh.calls["access"] == 0, "and a kept token needs no new Allow");
         }
 
