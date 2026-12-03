@@ -89,19 +89,35 @@ shows:
   is a 401, and the plugin simply asks again. Requirement 8 is met.
 - **Random is met.** `randomSeed` gives a random order of a filtered search;
   Random takes a sound from its first page. Requirement 3.
-- **Roles depend on the tags.** A search is tags plus words in names, with
-  AND/OR/NOT. Whether "closed hat" and "open hat", "808" and "kick" can be
-  told apart is a question of the library's tags, which only a real library
-  answers: `Scripts/loopcloud_probe.py` lists them. Until then the role
-  queries are guesses with name words as a fallback. Requirement 4: open.
+- **Roles are met by the tags.** The Instruments category has what pads need:
+  Kick, Snare, Clap, Snap, "Closed Hi Hat" and "Open Hi Hat" apart, Tom,
+  "Rim Shot", Shaker, Tambourine, Conga, Bongo, Cowbell, Crash, Ride,
+  Effects. Requirement 4 is met - better than Freesound's free text.
+  Two catches, both seen in a first probe run (2026-12-03):
+  - `tag:Cymbal` found hi-hats, `tag:Percussion` toms and shakers: a tag
+    search seems to take in related tags. Roles that border on each other
+    now exclude their neighbours (`AND (NOT ...)`).
+  - `tag:808` is the drum machine, not the bass: it found 808 toms. The 808
+    pad now takes 808 sounds that are no tom, hat, snare, clap or cymbal,
+    or Synth Bass.
+  Words in a query match file names, as a fallback for the user's own,
+  untagged files; "hat AND NOT open" let `HatOpn3` through, so names need
+  the abbreviations too.
 - **No similarity search.** Vary is made by the plugin: a pool of up to 160
   one-shots of the role (12 search pages at most), each one's `audio_`
   analysis from `info`, and the nearest by distance over 12 of those
   measures (brightness, punch, attack, decay, length, level, width...).
-  It works, but the first Vary of a role costs one `info` request per pool
-  item - about 170 requests where Freesound needs one - and it only finds
-  neighbours inside that pool. Kept on disk (`analyses.csv`), so it is
-  paid once per library, not per click. Requirements 1 and 2: not met.
+  The first Vary of a role costs one `info` request per pool item - about
+  170 where Freesound needs one - but measured, `info` answers in **2 ms**
+  (search 56 ms, a one-shot's content 165 ms): locally, the client-side
+  similarity is cheap. Its limit is the pool, not the cost: it only finds
+  neighbours among the 160 it read. Kept on disk (`analyses.csv`).
+  Requirements 1 and 2: not met by the API, worked around well enough for
+  the library; for a store they would be needed.
+- **Pages are small and vary.** A role search gave 8 items on 2 pages (the
+  plain one-shot search far more); the pool reads at most 12 pages, so it
+  may hold ~50, not 160. The probe now measures page sizes; a page-size
+  parameter would settle it.
 - **The user's library only.** Bought packs, own files, cloud storage - not
   the store. A random kit from what you own is useful; discovery of what you
   do not own yet, which is the point of the dice for a store, is not
@@ -111,19 +127,25 @@ shows:
   Sixteen pads mean sixteen searches in a row.
 - **Rights**: the audio is the user's own or bought content, so embedding it
   in a session is the user's licence, not a question for the API. Preview
-  quality for items not on disk: to be confirmed. Requirement 7: open for
+  quality for items not on disk: `content` delivered one (`quality: none`
+  before) - 86 KB of WAV, so likely the preview. Requirement 7: open for
   previews.
 
 ### Asked of the next version
 
-1. `GET /item/<uuid>/similar` - nearest items, with a filter (the search's
-   query) and a distance. Removes the pool and the ~170 `info` calls.
-2. Store search (or a flag for it), so Random and Vary can find what the
-   user does not own yet.
-3. The `audio_` attributes in search results (or a batch `info`).
-4. A tags route: the tag names by category, to build role queries from.
-5. More than one search at a time per tool, or a batch search.
-6. A clear word on embedding previews in a saved session.
+Reordered after the probe: the local routes are fast, so the gaps are in
+reach, not speed.
+
+1. Store search (or a flag for it), so Random and Vary can find what the
+   user does not own yet. The point of the dice for a store.
+2. `GET /item/<uuid>/similar` - nearest items, with a filter (the search's
+   query) and a distance. Needed for the store; for the library it would
+   replace a pool of 160 with the whole library.
+3. A page size parameter on `search` (pages of 4 make a pool 40 requests).
+4. Tag search that is exact, or documented as including related tags.
+5. The `audio_` attributes in search results (or a batch `info`).
+6. More than one search at a time per tool, or a batch search.
+7. A clear word on embedding previews in a saved session.
 
 ## What to measure
 

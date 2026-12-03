@@ -463,7 +463,7 @@ namespace
             return juce::var (o.get());
         }
 
-        int operator() (const juce::URL& url, const juce::String& post, juce::MemoryBlock& out)
+        int operator() (const juce::URL& url, const juce::String& /*post*/, juce::MemoryBlock& out)
         {
             if (! running)
                 return 0;
@@ -652,6 +652,18 @@ namespace
                    down.error ? down.error->message : juce::String());
         }
 
+        for (auto role : allRoles)
+        {
+            // Loopcloud answers a malformed query with nothing, which would read as an empty library.
+            const auto q = LoopcloudSource::queryFor (role, {});
+            int depth = 0, lowest = 0;
+            for (auto c : q)
+                lowest = std::min (lowest, depth += (c == '(') - (c == ')'));
+            const auto quotes = q.length() - q.removeCharacters ("\"").length();
+            check (depth == 0 && lowest == 0 && quotes % 2 == 0,
+                   juce::String ("the ") + info (role).label + " query is well formed", q);
+        }
+
         check (LoopcloudSource::queryFor (DrumRole::snare, "trap") == "(tag:Snare OR snare) AND (\"tag:trap\" OR \"trap\") AND \"tag:One Shots\"",
                "a style narrows by tag or name", LoopcloudSource::queryFor (DrumRole::snare, "trap"));
 
@@ -758,6 +770,14 @@ int main (int argc, char** argv)
     if (argc > 1 && juce::String (argv[1]) == "--live")
     {
         live();
+    }
+    else if (argc > 1 && juce::String (argv[1]) == "--loopcloud-queries")
+    {
+        // For Scripts/loopcloud_probe.py: the searches Discover sends, one role a line.
+        for (auto role : allRoles)
+            std::printf ("%s\t%s\n", info (role).label, LoopcloudSource::queryFor (role, {}).toRawUTF8());
+        juce::MessageManager::deleteInstance();
+        return 0;
     }
     else
     {

@@ -14,26 +14,43 @@ namespace discover
 {
     namespace
     {
-        /** The tags and words a role is found by. Loopcloud matches plain words
-            against file names and tag: against its tag tree; the tag names
-            are a guess until Scripts/loopcloud_probe.py has listed the real
-            ones, so every role also falls back to words in the name. */
+        // The tags and words a role is found by. Loopcloud's Instruments tags, as a library carries them (seen with
+        // Scripts/loopcloud_probe.py): "Closed Hi Hat", "Open Hi Hat", "Rim Shot",
+        // "Effects"... A tag search seems to take in related tags too - a
+        // search for Cymbal found hats - so roles that border on each other
+        // shut the neighbours out by name. Words match file names, for the
+        // user's own files, which have no tags.
+        juce::String without (std::initializer_list<const char*> terms)
+        {
+            juce::String s;
+            for (auto* t : terms)
+                s << " AND (NOT " << t << ")";
+            return s;
+        }
+
         juce::String roleTerms (DrumRole role)
         {
+            const auto closedHat = "\"tag:Closed Hi Hat\"", openHat = "\"tag:Open Hi Hat\"";
             switch (role)
             {
                 case DrumRole::kick:      return "(tag:Kick OR kick)";
-                case DrumRole::sub:       return "(tag:808 OR 808)";
-                case DrumRole::tom:       return "(tag:Tom OR tag:Toms OR tom)";
+                case DrumRole::sub:       return "(((tag:808 OR 808)" + without ({ "tag:Tom", "tom", "tag:Snare", "tag:Clap", "tag:Cowbell",
+                                                                                   closedHat, openHat, "hat", "tag:Cymbal" })
+                                                 + ") OR \"tag:Synth Bass\")";
+                case DrumRole::tom:       return "(tag:Tom OR tom)";
                 case DrumRole::snare:     return "(tag:Snare OR snare)";
-                case DrumRole::clap:      return "(tag:Clap OR clap)";
-                case DrumRole::rim:       return "(tag:Rimshot OR rim)";
-                case DrumRole::hatClosed: return "((tag:Hihat OR \"tag:Hi Hat\" OR hat) AND (NOT open))";
-                case DrumRole::hatOpen:   return "((tag:Hihat OR \"tag:Hi Hat\" OR hat) AND open)";
-                case DrumRole::cymbal:    return "(tag:Cymbal OR cymbal OR crash OR ride)";
-                case DrumRole::shaker:    return "(tag:Shaker OR shaker)";
-                case DrumRole::perc:      return "(tag:Percussion OR perc)";
-                case DrumRole::fx:        return "(tag:FX OR fx)";
+                case DrumRole::clap:      return "(tag:Clap OR tag:Snap OR clap)";
+                case DrumRole::rim:       return "(\"tag:Rim Shot\" OR rimshot OR rim)";
+                case DrumRole::hatClosed: return "(" + juce::String (closedHat) + " OR ((hat OR hihat)"
+                                                 + without ({ openHat, "open", "opn" }) + "))";
+                case DrumRole::hatOpen:   return "(" + juce::String (openHat) + " OR ((hat OR hihat) AND (open OR opn)))";
+                case DrumRole::cymbal:    return "((tag:Crash OR tag:Ride OR tag:Cymbal OR crash OR ride OR cymbal)"
+                                                 + without ({ closedHat, openHat, "hat" }) + ")";
+                case DrumRole::shaker:    return "(tag:Shaker OR tag:Tambourine OR shaker OR tamb)";
+                case DrumRole::perc:      return "((tag:Percussion OR tag:Conga OR tag:Bongo OR tag:Cowbell OR perc)"
+                                                 + without ({ "tag:Tom", "tom", "tag:Shaker", "shaker", "tag:Tambourine", "tamb",
+                                                              "tag:Clap", "clap", "\"tag:Rim Shot\"" }) + ")";
+                case DrumRole::fx:        return "(tag:Effects OR tag:Noise OR fx OR impact)";
                 case DrumRole::none:      break;
             }
             return {};

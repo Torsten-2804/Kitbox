@@ -8,6 +8,7 @@ Run it with Loopcloud running and logged in:
 It prints:
   - the tags of the one-shots, by category, in the library, with counts: the real
     names the pad roles should search for (LoopcloudSource.cpp guesses them);
+  - how many items a search page holds;
   - per pad role, how many one-shots its search finds, with examples;
   - how long search, info and content take.
 
@@ -22,6 +23,7 @@ import json
 import os
 import re
 import statistics
+import subprocess
 import sys
 import time
 import urllib.error
@@ -34,21 +36,23 @@ API = "http://127.0.0.1:45758/open/v1"
 SETTINGS = Path.home() / "Library/Application Support/Kitbox/Discover.settings"
 PROBE_TOKEN = Path.home() / ".kitbox-loopcloud-probe-token"
 
-# Keep in step with roleTerms() in Source/Discover/LoopcloudSource.cpp.
+# The searches Discover sends, as of this script. When Kitbox is built, the
+# build's own (DiscoverCheck --loopcloud-queries) are used instead.
 ROLES = {
-    "Kick":     '(tag:Kick OR kick)',
-    "808":      '(tag:808 OR 808)',
-    "Tom":      '(tag:Tom OR tag:Toms OR tom)',
-    "Snare":    '(tag:Snare OR snare)',
-    "Clap":     '(tag:Clap OR clap)',
-    "Rim":      '(tag:Rimshot OR rim)',
-    "Hat":      '((tag:Hihat OR "tag:Hi Hat" OR hat) AND (NOT open))',
-    "Open Hat": '((tag:Hihat OR "tag:Hi Hat" OR hat) AND open)',
-    "Cymbal":   '(tag:Cymbal OR cymbal OR crash OR ride)',
-    "Shaker":   '(tag:Shaker OR shaker)',
-    "Perc":     '(tag:Percussion OR perc)',
-    "FX":       '(tag:FX OR fx)',
+    'Kick': '(tag:Kick OR kick)',
+    '808': '(((tag:808 OR 808) AND (NOT tag:Tom) AND (NOT tom) AND (NOT tag:Snare) AND (NOT tag:Clap) AND (NOT tag:Cowbell) AND (NOT "tag:Closed Hi Hat") AND (NOT "tag:Open Hi Hat") AND (NOT hat) AND (NOT tag:Cymbal)) OR "tag:Synth Bass")',
+    'Tom': '(tag:Tom OR tom)',
+    'Snare': '(tag:Snare OR snare)',
+    'Clap': '(tag:Clap OR tag:Snap OR clap)',
+    'Rim': '("tag:Rim Shot" OR rimshot OR rim)',
+    'Hat': '("tag:Closed Hi Hat" OR ((hat OR hihat) AND (NOT "tag:Open Hi Hat") AND (NOT open) AND (NOT opn)))',
+    'Open Hat': '("tag:Open Hi Hat" OR ((hat OR hihat) AND (open OR opn)))',
+    'Cymbal': '((tag:Crash OR tag:Ride OR tag:Cymbal OR crash OR ride OR cymbal) AND (NOT "tag:Closed Hi Hat") AND (NOT "tag:Open Hi Hat") AND (NOT hat))',
+    'Shaker': '(tag:Shaker OR tag:Tambourine OR shaker OR tamb)',
+    'Perc': '((tag:Percussion OR tag:Conga OR tag:Bongo OR tag:Cowbell OR perc) AND (NOT tag:Tom) AND (NOT tom) AND (NOT tag:Shaker) AND (NOT shaker) AND (NOT tag:Tambourine) AND (NOT tamb) AND (NOT tag:Clap) AND (NOT clap) AND (NOT "tag:Rim Shot"))',
+    'FX': '(tag:Effects OR tag:Noise OR fx OR impact)',
 }
+DISCOVER_CHECK = Path(__file__).resolve().parent.parent / "build/DiscoverCheck_artefacts/Release/DiscoverCheck"
 ONE_SHOTS = '"tag:One Shots"'
 
 
@@ -124,6 +128,20 @@ def get_token():
         time.sleep(1)
 
 
+def role_queries():
+    """The role searches of the built plugin if there is one, else the copy above."""
+    try:
+        out = subprocess.run([str(DISCOVER_CHECK), "--loopcloud-queries"], capture_output=True,
+                             text=True, timeout=20).stdout
+        rows = dict(line.split("\t", 1) for line in out.splitlines() if "\t" in line)
+        suffix = f" AND {ONE_SHOTS}"
+        if rows and all(q.endswith(suffix) for q in rows.values()):
+            return {role: q[: -len(suffix)] for role, q in rows.items()}, "the build's"
+    except (OSError, subprocess.SubprocessError, ValueError):
+        pass
+    return ROLES, "this script's"
+
+
 def tag_parts(tag):
     """(category, name) of a tag, whatever shape the API sends it in."""
     if isinstance(tag, dict):
@@ -180,23 +198,42 @@ def main():
         shown = ", ".join(f"{name} {n}" for name, n in counts.most_common(40))
         print(f"  {category}: {shown}")
 
-    # 2. What each pad role finds.
-    print("\nPad roles (first two pages of a random order):")
+    # 2. How big a page is - the plugin's Vary pool is read page by page.
+    print("\nPage sizes (items on pages 0-5):")
+    for label, query, seed in (("one-shots, random order", ONE_SHOTS, 1),
+                               ("one-shots, no seed", ONE_SHOTS, None),
+                               ("Kick, random order", f"(tag:Kick OR kick) AND {ONE_SHOTS}", 7),
+                               ("Kick, no seed", f"(tag:Kick OR kick) AND {ONE_SHOTS}", None),
+                               ("tag:Kick only, random order", f"tag:Kick AND {ONE_SHOTS}", 7)):
+        sizes = []
+        for page in range(6):
+            items, ms = search(token, query, page, seed)
+            search_ms.append(ms)
+            sizes.append(len(items))
+            if not items:
+                break
+        print(f"  {label:<28} {sizes}")
+
+    # 3. What each pad role finds.
+    roles, whose = role_queries()
+    print(f"\nPad roles, {whose} searches (up to 10 pages of a random order):")
     uuids = []
-    for role, terms in ROLES.items():
+    for role, terms in roles.items():
         query = f"{terms} AND {ONE_SHOTS}"
-        found = []
-        for page in range(2):
+        found, pages = [], 0
+        for page in range(10):
             items, ms = search(token, query, page, seed=7)
             search_ms.append(ms)
             if not items:
                 break
+            pages += 1
             found += [item for item in items if item.get("isAudio")]
-        examples = ", ".join(item["name"] for item in found[:3])
-        print(f"  {role:<9} {len(found):>4}{'+' if len(found) else ' '}  {examples}")
+        more = "+" if pages == 10 else " "
+        examples = ", ".join(item["name"] for item in found[:4])
+        print(f"  {role:<9} {len(found):>4}{more} in {pages:>2} pages  {examples}")
         uuids += [item["uuid"] for item in found[:3]]
 
-    # 3. Timing.
+    # 4. Timing.
     info_ms = []
     analysed = 0
     for uuid in uuids[:20]:
