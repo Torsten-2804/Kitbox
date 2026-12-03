@@ -105,6 +105,15 @@ namespace
             return s;
         }
 
+        int totalCalls() const
+        {
+            const std::lock_guard<std::mutex> guard (lock);
+            int total = 0;
+            for (const auto& [what, n] : counts)
+                total += n;
+            return total;
+        }
+
         int calls (const juce::String& what) const
         {
             const std::lock_guard<std::mutex> guard (lock);
@@ -273,12 +282,17 @@ namespace
         check (rig.discovery->getHistorySize() == 2 && rig.discovery->canGoBack() && ! rig.discovery->canGoForward(),
                "two kits, at the newest", juce::String (rig.discovery->getHistorySize()));
 
+        const auto callsBefore = rig.source->totalCalls();
         rig.discovery->back();
         check (rig.discovery->getSound (5) == first, "Back brings the first kit");
+        check (rig.source->totalCalls() == callsBefore, "without asking the source anything",
+               juce::String (rig.source->totalCalls() - callsBefore) + " calls");
         check (rig.loaded[5].loadFileAsString() == first.id, "and loads its file onto the pad");
 
         rig.discovery->forward();
         check (rig.discovery->getSound (5) == second, "Forward brings the second again");
+        check (rig.source->totalCalls() == callsBefore, "Forward neither",
+               juce::String (rig.source->totalCalls() - callsBefore) + " calls");
 
         rig.discovery->back();
         rig.discovery->vary();

@@ -236,8 +236,8 @@ KitboxEditor::KitboxEditor (KitboxProcessor& p)
 
         randomButton.setTooltip ("A random kit: every unlocked pad gets a random sound of its role");
         varyButton.setTooltip ("A variation: every unlocked pad gets a sound similar to the one it has");
-        historyBack.setTooltip ("The kit before");
-        historyForward.setTooltip ("The kit after");
+        historyBack.setTooltip ("Undo: the kit before the last Random or Vary - from the cache, no new search");
+        historyForward.setTooltip ("Redo: the kit after this one - from the cache, no new search");
         styleField.setTooltip ("Narrows every search: 808, lofi, acoustic...");
 
         randomButton.onClick   = [this] { kitbox.getDiscovery().randomize(); };
