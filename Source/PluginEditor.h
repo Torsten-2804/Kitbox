@@ -5,6 +5,7 @@
 //  The panel, since 0.10.0 "Variante B - Kompakt, Farbringe":
 //
 //      KITBOX  [<][>][ kit  FOLDER  v] LOAD SAVE LEARN   (o) Humanize (o) Master ||  [moon][settings]
+//      DISCOVER . FREESOUND  RANDOM  VARY  (o) Variation  [ style v ]  [<] 3 / 7 [>]       status
 //      PADS  C1 - D#2  SYN ALL   . Kick . Snare . Hat . Perc   [ display: pad, file, facts | waveform ]
 //      [ 1][ 2][ 3][ 4]                                        +------------------------------------+
 //      [ 5][ 6][ 7][ 8]                                        |S| SAMPLE      |F| FILTER   |F| ENV |
@@ -48,7 +49,7 @@ public:
 
     /** The panel's own size; the window shows it scaled. */
     static constexpr int panelWidth  = 1640;
-    static constexpr int panelHeight = 588;
+    static constexpr int panelHeight = 588 + 52;   // + Discover's strip
     static constexpr double defaultScale = 0.85, minScale = 0.6, maxScale = 1.4;
 
     void paint (juce::Graphics&) override;
@@ -116,6 +117,13 @@ private:
     juce::File currentKit() const;
     void refreshKitName();
 
+    // Discover's strip
+    void refreshDiscover();
+    void showStyleMenu();
+    void askForText (const juce::String& title, const juce::String& message, const juce::String& initial,
+                     std::function<void (const juce::String&)> onDone);
+    juce::String discoverStatusText() const;
+
     void setDarkMode (bool shouldBeDark);
     void refreshThemeIcon();
 
@@ -157,6 +165,17 @@ private:
     PanelButton settingsButton { {}, "M2.5 5h6.5M12 5h1.5M2.5 11h1.5M7 11h6.5"
                                      "M12 5a1.5 1.5 0 1 1-3 0a1.5 1.5 0 1 1 3 0M7 11a1.5 1.5 0 1 1-3 0a1.5 1.5 0 1 1 3 0" };
     Pill synAll { "SYN ALL", false };
+
+    // Discover
+    PanelButton randomButton { "Random", "M3.5 2.5h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1z",
+                               "M6.5 5.5a1.1 1.1 0 1 1-2.2 0a1.1 1.1 0 1 1 2.2 0M9.1 8a1.1 1.1 0 1 1-2.2 0a1.1 1.1 0 1 1 2.2 0"
+                               "M11.7 10.5a1.1 1.1 0 1 1-2.2 0a1.1 1.1 0 1 1 2.2 0" };
+    PanelButton varyButton { "Vary", "M2.5 6.2c1.8-1.8 3.7-1.8 5.5 0s3.7 1.8 5.5 0M2.5 10.2c1.8-1.8 3.7-1.8 5.5 0s3.7 1.8 5.5 0" };
+    PanelButton historyBack { {}, "M10 3.5 5.5 8l4.5 4.5" }, historyForward { {}, "M6 3.5 10.5 8 6 12.5" };
+    PanelButton styleField { {}, {}, {}, PanelButton::Style::field };
+    Knob variation { "Variation", false, Knob::Layout::beside };
+    std::unique_ptr<juce::AlertWindow> textWindow;
+    juce::String shownDiscoverStatus;
     bool shownDark = false;
 
     // Header meter, status bar.
@@ -164,6 +183,7 @@ private:
     int shownMidiCount = 0, shownVoices = -1;
     double midiLitUntil = 0.0;
 
+    juce::Rectangle<int> discoverArea, discoverTitleArea, historyTextArea, discoverStatusArea;
     juce::Rectangle<int> headerArea, wordmarkArea, metersArea, padsTitleArea, legendArea, padWellArea,
                          rackArea, footerArea;
     std::array<juce::Rectangle<int>, 3> rackRows;

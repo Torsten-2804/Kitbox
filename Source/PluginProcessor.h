@@ -27,6 +27,8 @@
 #include "Engine/PadSource.h"
 #include "Engine/PadTransmuter.h"
 #include "ParameterIds.h"
+#include "Discover/FreesoundSource.h"
+#include "Discover/KitDiscovery.h"
 
 class KitboxProcessor : public juce::AudioProcessor,
                         public juce::ChangeBroadcaster,
@@ -175,6 +177,21 @@ public:
     void takeTransmuteResults();
 
     //==============================================================================
+    //  Discover (message thread): random kits and variations from Freesound
+
+    discover::KitDiscovery& getDiscovery() noexcept { return discovery; }
+    discover::FreesoundSource& getFreesound() noexcept { return *freesound; }
+
+    /** The user's Freesound API key, kept in Discover.settings next to
+        Kitbox.settings - the user's, not the kit's. */
+    juce::String getFreesoundKey() const;
+    void setFreesoundKey (const juce::String& key);
+    void setSimilaritySpace (const juce::String& space);
+
+    /** Where previews are cached and the API log is written. */
+    static juce::File discoverFolder();
+
+    //==============================================================================
     juce::AudioProcessorValueTreeState parameters;
 
     const DrumEngine& getEngine() const noexcept { return engine; }
@@ -194,6 +211,10 @@ private:
     static BusesProperties makeBuses();
 
     juce::Result applyKit (const KitFile::Contents& kit);
+    /** The parameter state with Discover's pads in it, as sessions and kits keep it. */
+    juce::ValueTree stateForSaving();
+    /** A discovered sound onto a pad: a load that does not forget it. */
+    void loadDiscovered (int pad, const juce::File& file);
     KitFile::Synths synthsForSaving() const;
 
     /** Puts `sample` on the engine for the pad, keeping the pool's books. */
@@ -263,6 +284,11 @@ private:
 
     Loader loader { *this };
     PadTransmuter transmuter { [this] { triggerAsyncUpdate(); } };
+
+    // Last, so it goes first: its workers finish before the loader they feed.
+    std::unique_ptr<juce::PropertiesFile> discoverSettings;
+    std::shared_ptr<discover::FreesoundSource> freesound;
+    discover::KitDiscovery discovery { [this] (int pad, const juce::File& file) { loadDiscovered (pad, file); } };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (KitboxProcessor)
 };

@@ -60,6 +60,13 @@ set(CMAKE_OSX_DEPLOYMENT_TARGET "26.5" CACHE STRING "" FORCE)
 
 # JUCE lives outside the project tree rather than as a submodule, because it is
 # shared with every other plugin on this machine.
+# Discover talks HTTPS through juce::URL: NSURLSession on macOS, libcurl on Linux.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(KITBOX_NEEDS_CURL TRUE)
+else()
+    set(KITBOX_NEEDS_CURL FALSE)
+endif()
+
 set(JUCE_PATH "$ENV{HOME}/JUCE" CACHE PATH "Path to the JUCE framework")
 
 if(NOT EXISTS "${JUCE_PATH}/CMakeLists.txt")
@@ -94,7 +101,7 @@ juce_add_plugin(Kitbox
     AU_MAIN_TYPE                kAudioUnitType_MusicDevice
     HARDENED_RUNTIME_ENABLED    TRUE
     NEEDS_WEB_BROWSER           FALSE
-    NEEDS_CURL                  FALSE)
+    NEEDS_CURL                  ${KITBOX_NEEDS_CURL})
 
 # Transmute's analysis, fit and synth, ported from its Swift engine (see
 # Source/Transmute/Dsp.h). No fused multiply-adds: Swift does not contract
@@ -126,6 +133,12 @@ set(KITBOX_CORE_SOURCES
     Source/Engine/PadTransmuter.cpp
     ${KITBOX_TRANSMUTE_SOURCES})
 
+# Discover: random kits and variations from a sample service (Freesound first,
+# the Loopcloud Open API next). No UI in here, so DiscoverCheck links it as is.
+set(KITBOX_DISCOVER_SOURCES
+    Source/Discover/KitDiscovery.cpp
+    Source/Discover/FreesoundSource.cpp)
+
 set(KITBOX_UI_SOURCES
     Source/UI/Controls.cpp
     Source/UI/Knob.cpp
@@ -134,6 +147,7 @@ set(KITBOX_UI_SOURCES
 
 target_sources(Kitbox PRIVATE
     ${KITBOX_CORE_SOURCES}
+    ${KITBOX_DISCOVER_SOURCES}
     ${KITBOX_UI_SOURCES}
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp)
@@ -142,7 +156,6 @@ target_include_directories(Kitbox PRIVATE Source)
 
 target_compile_definitions(Kitbox PUBLIC
     JUCE_WEB_BROWSER=0
-    JUCE_USE_CURL=0
     JUCE_VST3_CAN_REPLACE_VST2=0
     JUCE_REPORT_APP_USAGE=0)
 
@@ -191,7 +204,7 @@ target_link_libraries(KitboxCheck PRIVATE
 # EditorShot - renders the panel to a PNG and round-trips the state
 # ------------------------------------------------------------------------------
 
-juce_add_console_app(EditorShot PRODUCT_NAME "EditorShot")
+juce_add_console_app(EditorShot PRODUCT_NAME "EditorShot" NEEDS_CURL ${KITBOX_NEEDS_CURL})
 
 target_sources(EditorShot PRIVATE Verification/EditorShot.cpp)
 
@@ -213,3 +226,28 @@ target_include_directories(EditorShot PRIVATE Source)
 # Both sides define JUCE_STANDALONE_APPLICATION and the console app's is the
 # one that should win.
 target_compile_options(EditorShot PRIVATE -Wno-macro-redefined)
+
+# ------------------------------------------------------------------------------
+# DiscoverCheck - Discover's controller against a fake catalogue; --live talks
+# to Freesound
+# ------------------------------------------------------------------------------
+
+juce_add_console_app(DiscoverCheck PRODUCT_NAME "DiscoverCheck" NEEDS_CURL ${KITBOX_NEEDS_CURL})
+
+target_sources(DiscoverCheck PRIVATE
+    Verification/DiscoverCheck.cpp
+    ${KITBOX_DISCOVER_SOURCES})
+
+target_include_directories(DiscoverCheck PRIVATE Source)
+
+target_compile_definitions(DiscoverCheck PUBLIC
+    JUCE_WEB_BROWSER=0
+    JUCE_REPORT_APP_USAGE=0)
+
+target_link_libraries(DiscoverCheck PRIVATE
+    juce::juce_core
+    juce::juce_data_structures
+    juce::juce_events
+  PUBLIC
+    juce::juce_recommended_config_flags
+    juce::juce_recommended_warning_flags)

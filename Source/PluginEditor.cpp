@@ -32,6 +32,7 @@ namespace
     // Variante B's measures.
     constexpr int margin = 24;          // around the body, the header's and footer's ends
     constexpr int headerHeight = 65;    // 64 and its hairline
+    constexpr int discoverHeight = 52;  // Discover's strip, 51 and its hairline
     constexpr int footerHeight = 37;
     constexpr int padColumn = 640;
     constexpr int columnGap = 20;
@@ -226,6 +227,40 @@ KitboxEditor::KitboxEditor (KitboxProcessor& p)
         pads.push_back (std::move (button));
     }
 
+    // Discover: Random, Vary, how far Vary goes, the style, the way back.
+    {
+        auto& discovery = kitbox.getDiscovery();
+
+        for (auto* button : { &randomButton, &varyButton, &historyBack, &historyForward, &styleField })
+            panel.addAndMakeVisible (*button);
+
+        randomButton.setTooltip ("A random kit: every unlocked pad gets a random sound of its role");
+        varyButton.setTooltip ("A variation: every unlocked pad gets a sound similar to the one it has");
+        historyBack.setTooltip ("The kit before");
+        historyForward.setTooltip ("The kit after");
+        styleField.setTooltip ("Narrows every search: 808, lofi, acoustic...");
+
+        randomButton.onClick   = [this] { kitbox.getDiscovery().randomize(); };
+        varyButton.onClick     = [this] { kitbox.getDiscovery().vary(); };
+        historyBack.onClick    = [this] { kitbox.getDiscovery().back(); };
+        historyForward.onClick = [this] { kitbox.getDiscovery().forward(); };
+        styleField.onClick     = [this] { showStyleMenu(); };
+
+        variation.setZone (Palette::ZoneId::neutral);
+        variation.setRange (0.0, 1.0, 0.01);
+        variation.setDoubleClickReturnValue (true, 0.35);
+        variation.setValue (discovery.getAmount(), juce::dontSendNotification);
+        variation.textFromValueFunction = [] (double v)
+        {
+            return v <= 0.0 ? juce::String ("Closest") : juce::String (juce::roundToInt (v * 100.0)) + " %";
+        };
+        variation.onValueChange = [this] { kitbox.getDiscovery().setAmount (variation.getValue()); };
+        variation.setTooltip ("How far Vary goes: at 0 the closest sound, at 100 % anywhere among the 30 closest");
+        panel.addAndMakeVisible (variation);
+
+        discovery.addChangeListener (this);
+    }
+
     refreshKitName();
     kitbox.addChangeListener (this);
 
@@ -241,12 +276,14 @@ KitboxEditor::KitboxEditor (KitboxProcessor& p)
     setSize (juce::roundToInt (panelWidth * scale), juce::roundToInt (panelHeight * scale));
 
     selectPad (kitbox.getSelectedPad());
+    refreshDiscover();
     startTimerHz (30);
 }
 
 KitboxEditor::~KitboxEditor()
 {
     stopTimer();
+    kitbox.getDiscovery().removeChangeListener (this);
     kitbox.removeChangeListener (this);
 }
 
@@ -290,12 +327,23 @@ void KitboxEditor::showSettingsMenu()
         sizes.addItem (percent, juce::String (percent) + " %", true, std::abs (current - scale) < 0.01);
     }
 
-    constexpr int themeItem = 1000, revealItem = 1001;
+    constexpr int themeItem = 1000, revealItem = 1001, keyItem = 1002, clapItem = 1003, classicItem = 1004, logItem = 1005;
     juce::PopupMenu menu;
     menu.addSubMenu ("Window Size", sizes);
     menu.addItem (themeItem, "Dark Panel", true, Palette::dark);
     menu.addSeparator();
     menu.addItem (revealItem, "Show Presets Folder");
+    menu.addSeparator();
+    menu.addSectionHeader ("Discover");
+    menu.addItem (keyItem, utf8 ("Freesound API Key\xe2\x80\xa6"));
+    {
+        const auto space = kitbox.getFreesound().getSimilaritySpace();
+        juce::PopupMenu spaces;
+        spaces.addItem (clapItem, "CLAP (sound and meaning)", true, space == "laion_clap");
+        spaces.addItem (classicItem, "Classic (audio features)", true, space == "freesound_classic");
+        menu.addSubMenu ("Similarity", spaces);
+    }
+    menu.addItem (logItem, "Show API Log");
 
     menu.showMenuAsync (panelMenu (settingsButton),
                         [safe = juce::Component::SafePointer<KitboxEditor> (this)] (int result)
@@ -307,9 +355,133 @@ void KitboxEditor::showSettingsMenu()
             safe->setDarkMode (! Palette::dark);
         else if (result == revealItem)
             presetFolder().revealToUser();
+        else if (result == keyItem)
+            safe->askForText ("Freesound API Key",
+                              "freesound.org > Settings > API credentials: the Client secret / API key.",
+                              safe->kitbox.getFreesoundKey(),
+                              [safe] (const juce::String& key) { if (safe != nullptr) safe->kitbox.setFreesoundKey (key); });
+        else if (result == clapItem)
+            safe->kitbox.setSimilaritySpace ("laion_clap");
+        else if (result == classicItem)
+            safe->kitbox.setSimilaritySpace ("freesound_classic");
+        else if (result == logItem)
+        {
+            const auto log = KitboxProcessor::discoverFolder().getChildFile ("Freesound").getChildFile ("api-log.csv");
+            (log.existsAsFile() ? log : log.getParentDirectory()).revealToUser();
+        }
         else
             safe->setSize (juce::roundToInt (panelWidth * result / 100.0), juce::roundToInt (panelHeight * result / 100.0));
     });
+}
+
+//==============================================================================
+juce::String KitboxEditor::discoverStatusText() const
+{
+    auto& discovery = kitbox.getDiscovery();
+    juce::String why;
+
+    if (! kitbox.getFreesound().isReady (why))
+        return why;
+
+    auto text = discovery.getStatus();
+    if (text.isEmpty())
+        text = "Random makes a kit, Vary a variation of it. Lock what you like.";
+
+    if (const auto perMinute = kitbox.getFreesound().getLog().requestsInLastMinute(); perMinute > 0)
+        text << utf8 ("   \xc2\xb7   ") << perMinute << " / 60 requests a minute";
+
+    return text;
+}
+
+void KitboxEditor::refreshDiscover()
+{
+    auto& discovery = kitbox.getDiscovery();
+    const auto busy = discovery.isBusy();
+
+    randomButton.setEnabled (! busy);
+    varyButton.setEnabled (! busy);
+    historyBack.setEnabled (! busy && discovery.canGoBack());
+    historyForward.setEnabled (! busy && discovery.canGoForward());
+
+    if (std::abs (variation.getValue() - discovery.getAmount()) > 1.0e-6)
+        variation.setValue (discovery.getAmount(), juce::dontSendNotification);
+
+    const auto style = discovery.getStyle();
+    styleField.setButtonText (style.isEmpty() ? juce::String ("Any style") : "Style: " + style);
+
+    shownDiscoverStatus = discoverStatusText();
+    panel.repaint (discoverArea);
+}
+
+void KitboxEditor::showStyleMenu()
+{
+    static const juce::StringArray presets { "808", "909", "acoustic", "lofi", "vinyl", "trap", "techno",
+                                             "house", "hip hop", "jazz", "electronic", "foley" };
+    constexpr int anyItem = 1, customItem = 2, presetItem = 100;
+
+    const auto current = kitbox.getDiscovery().getStyle();
+    juce::PopupMenu menu;
+    menu.addItem (anyItem, "Any style", true, current.isEmpty());
+    menu.addSeparator();
+    for (int i = 0; i < presets.size(); ++i)
+        menu.addItem (presetItem + i, presets[i], true, current == presets[i]);
+    menu.addSeparator();
+    menu.addItem (customItem, utf8 ("Custom\xe2\x80\xa6"));
+
+    menu.showMenuAsync (panelMenu (styleField),
+                        [safe = juce::Component::SafePointer<KitboxEditor> (this), current] (int result)
+    {
+        if (safe == nullptr || result == 0)
+            return;
+
+        auto& discovery = safe->kitbox.getDiscovery();
+
+        if (result == anyItem)
+            discovery.setStyle ({});
+        else if (result >= presetItem)
+            discovery.setStyle (presets[result - presetItem]);
+        else if (result == customItem)
+            safe->askForText ("Style", "Words every search is narrowed by, e.g. \"dusty vinyl\".", current,
+                              [safe] (const juce::String& text)
+                              {
+                                  if (safe != nullptr)
+                                  {
+                                      safe->kitbox.getDiscovery().setStyle (text);
+                                      safe->refreshDiscover();
+                                  }
+                              });
+        safe->refreshDiscover();
+    });
+}
+
+void KitboxEditor::askForText (const juce::String& title, const juce::String& message, const juce::String& initial,
+                               std::function<void (const juce::String&)> onDone)
+{
+    // Inside the plugin window, as Rename does: a desktop window of its own
+    // can open behind the host's floating plugin window.
+    auto* parent = getTopLevelComponent();
+    textWindow = std::make_unique<juce::AlertWindow> (title, message, juce::MessageBoxIconType::NoIcon, parent);
+    textWindow->addTextEditor ("text", initial);
+    textWindow->addButton ("OK", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    textWindow->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+
+    if (auto* editor = textWindow->getTextEditor ("text"))
+        editor->selectAll();
+
+    parent->addAndMakeVisible (*textWindow);
+    textWindow->setCentrePosition (parent->getLocalBounds().getCentre());
+    textWindow->enterModalState (true, juce::ModalCallbackFunction::create (
+        [safe = juce::Component::SafePointer<KitboxEditor> (this), onDone] (int result)
+    {
+        if (safe == nullptr || safe->textWindow == nullptr)
+            return;
+
+        const auto text = safe->textWindow->getTextEditorContents ("text");
+        safe->textWindow.reset();
+
+        if (result == 1)
+            onDone (text);
+    }));
 }
 
 void KitboxEditor::refreshDimming()
@@ -407,12 +579,16 @@ void KitboxEditor::changeListenerCallback (juce::ChangeBroadcaster*)
     refreshKitName();
     display.refresh();
     panel.repaint (padsTitleArea);
+    refreshDiscover();
 }
 
 void KitboxEditor::timerCallback()
 {
     for (auto& pad : pads)
         pad->updateFlash();
+
+    if (discoverStatusText() != shownDiscoverStatus)
+        refreshDiscover();
 
     display.refresh();
     refreshFxLabels();
@@ -852,6 +1028,36 @@ void KitboxEditor::layoutPanel()
         humanize.setBounds (row.removeFromRight (38 + 10 + 70).withSizeKeepingCentre (38 + 10 + 70, 38));
     }
 
+    // Discover's strip: from the left its name and source, Random, Vary,
+    // Variation, the style and the history; its status to the right.
+    discoverArea = area.removeFromTop (discoverHeight);
+    {
+        auto row = discoverArea.withTrimmedBottom (1).reduced (margin, 0);
+        const auto buttonRow = [] (juce::Rectangle<int> r) { return r.withSizeKeepingCentre (r.getWidth(), 34); };
+
+        discoverTitleArea = row.removeFromLeft (textWidth (Palette::label (12.0f), "DISCOVER") + 14 + 8 + 6
+                                                + textWidth (Palette::font (11.0f, true), "FREESOUND"));
+        row.removeFromLeft (24);
+
+        for (auto* button : { &randomButton, &varyButton })
+        {
+            const auto width = 14 + 16 + 8 + textWidth (Palette::label (12.0f), button->getButtonText().toUpperCase()) + 14;
+            button->setBounds (buttonRow (row.removeFromLeft (width)));
+            row.removeFromLeft (6);
+        }
+
+        row.removeFromLeft (18);
+        variation.setBounds (row.removeFromLeft (38 + 10 + 76).withSizeKeepingCentre (38 + 10 + 76, 38));
+        row.removeFromLeft (18);
+        styleField.setBounds (buttonRow (row.removeFromLeft (190)));
+        row.removeFromLeft (18);
+        historyBack.setBounds (buttonRow (row.removeFromLeft (34)));
+        historyTextArea = row.removeFromLeft (64);
+        historyForward.setBounds (buttonRow (row.removeFromLeft (34)));
+        row.removeFromLeft (24);
+        discoverStatusArea = row;
+    }
+
     footerArea = area.removeFromBottom (footerHeight);
 
     // Body: the pads on the left, the pad editor on the right.
@@ -951,6 +1157,36 @@ void KitboxEditor::paintPanel (juce::Graphics& g)
     g.setColour (Palette::divider);
     for (const auto& divider : headerDividers)
         g.fillRect (divider);
+
+    // Discover's strip: DISCOVER . FREESOUND, the history count, the status.
+    {
+        g.setColour (Palette::line);
+        g.fillRect (discoverArea.withTop (discoverArea.getBottom() - 1));
+
+        auto area = discoverTitleArea;
+        area.removeFromLeft (heading (area, "Discover") + 14);
+
+        juce::String why;
+        const auto ready = kitbox.getFreesound().isReady (why);
+        g.setColour (ready ? Palette::signal : Palette::warning);
+        g.fillEllipse (area.removeFromLeft (8).toFloat().withSizeKeepingCentre (7.0f, 7.0f));
+        area.removeFromLeft (6);
+        g.setColour (Palette::inkFaint);
+        g.setFont (Palette::font (11.0f, true));
+        g.drawText ("FREESOUND", area, juce::Justification::centredLeft);
+
+        const auto& discovery = kitbox.getDiscovery();
+        g.setFont (Palette::font (11.0f, true));
+        g.setColour (discovery.getHistorySize() > 0 ? Palette::title : Palette::inkFaint);
+        g.drawText (discovery.getHistorySize() > 0 ? juce::String (discovery.getHistoryIndex() + 1) + " / "
+                                                         + juce::String (discovery.getHistorySize())
+                                                   : utf8 ("\xe2\x80\x93"),
+                    historyTextArea, juce::Justification::centred);
+
+        g.setColour (discovery.isBusy() ? Palette::accent : Palette::inkFaint);
+        g.setFont (Palette::font (11.5f));
+        g.drawText (shownDiscoverStatus, discoverStatusArea, juce::Justification::centredRight, true);
+    }
 
     // The meter beside Master: two bars, left and right.
     for (int c = 0; c < 2; ++c)

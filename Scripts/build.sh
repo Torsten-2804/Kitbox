@@ -22,6 +22,11 @@ echo
 "$BUILD_DIR/KitboxCheck_artefacts/Release/KitboxCheck"
 
 echo
+echo "Checking Discover against a fake catalogue:"
+echo
+"$BUILD_DIR/DiscoverCheck_artefacts/Release/DiscoverCheck"
+
+echo
 echo "Checking the processor and rendering the panel:"
 echo
 "$BUILD_DIR/EditorShot_artefacts/Release/EditorShot" "$BUILD_DIR/shots"

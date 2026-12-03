@@ -172,6 +172,46 @@ namespace
     }
 
     //==============================================================================
+    /** Discover's roles, locks and found sounds travel with the session and
+        with a saved kit, and a kit from before Discover clears them. */
+    void checkDiscoverState()
+    {
+        KitboxProcessor original;
+        original.prepareToPlay (48000.0, 512);
+        loadDemoKit (original);
+
+        auto& d = original.getDiscovery();
+        d.setLocked (3, true);
+        d.setRole (9, discover::DrumRole::cymbal);
+        d.setAmount (0.8);
+        d.setStyle ("lofi");
+
+        juce::MemoryBlock state;
+        original.getStateInformation (state);
+
+        KitboxProcessor restored;
+        restored.setStateInformation (state.getData(), (int) state.getSize());
+        const auto& r = restored.getDiscovery();
+        check (r.isLocked (3) && ! r.isLocked (2), "Discover: a lock survives the session");
+        check (r.getRole (9) == discover::DrumRole::cymbal, "Discover: so does a role");
+        check (std::abs (r.getAmount() - 0.8) < 1.0e-9 && r.getStyle() == "lofi", "Discover: and Variation and style");
+        check (! restored.parameters.state.getChildWithName (discover::KitDiscovery::treeType).isValid(),
+               "Discover: its tree does not linger among the parameters");
+
+        // Saved twice, it is still there once.
+        juce::MemoryBlock again;
+        restored.getStateInformation (again);
+        KitboxProcessor third;
+        third.setStateInformation (again.getData(), (int) again.getSize());
+        check (third.getDiscovery().isLocked (3), "Discover: a second round trip keeps it");
+
+        // A file dropped on a pad replaces whatever Discover had found there;
+        // swapping pads moves lock and role along.
+        restored.swapPads (3, 4);
+        check (restored.getDiscovery().isLocked (4) && ! restored.getDiscovery().isLocked (3),
+               "Discover: a swap moves the lock");
+    }
+
     void checkStateRoundTrip()
     {
         KitboxProcessor original;
@@ -754,6 +794,8 @@ int main (int argc, char** argv)
 
     std::printf ("Session round trip, swap, drag out...\n");
     checkStateRoundTrip();
+    std::printf ("Discover state...\n");
+    checkDiscoverState();
     std::printf ("Sample-accurate hits...\n");
     checkSampleAccurateHits();
     std::printf ("Multi-output, learn...\n");

@@ -18,6 +18,7 @@ namespace
 
     /** Menu ids of Colour's swatches, in Palette::padChoices' order, and its other two items. */
     constexpr int colourItem = 200, customColourItem = 230, defaultColourItem = 231;
+    constexpr int randomSoundItem = 5, similarSoundItem = 6, lockItem = 7, openSoundItem = 8, roleItem = 300;
 
     /** Variante B's pad: a 25-point title bar, a 22-point note row; SYN
         34 x 17 at the bar's right end, M and S 18 x 16 bottom right. */
@@ -41,6 +42,19 @@ namespace
         g.setColour (type.withMultipliedAlpha (alpha));
         g.setFont (Palette::font (fontSize, true, 0.06f));
         g.drawText (text, r, juce::Justification::centred);
+    }
+
+    /** Lock's switch: the box of the others, a padlock in place of a letter. */
+    void drawLockSwitch (juce::Graphics& g, juce::Rectangle<float> r, bool on, juce::Colour padColour, juce::Colour ink)
+    {
+        drawPadSwitch (g, r, {}, on, padColour, ink, 9.5f);
+        const auto c = r.getCentre();
+        juce::Path shackle;
+        shackle.addCentredArc (c.x, c.y - 1.5f, 2.6f, 2.8f, 0.0f, -juce::MathConstants<float>::halfPi,
+                               on ? juce::MathConstants<float>::halfPi : juce::MathConstants<float>::halfPi * 0.35f, true);
+        g.setColour (on ? padColour : ink.withAlpha (0.72f));
+        g.strokePath (shackle, juce::PathStrokeType (1.3f));
+        g.fillRoundedRectangle (juce::Rectangle<float> (7.4f, 5.2f).withCentre ({ c.x, c.y + 2.0f }), 1.0f);
     }
 
     /** A swatch for the Colour menu. */
@@ -140,6 +154,11 @@ juce::Rectangle<float> PadButton::muteBounds() const
     return soloBounds().translated (-(switchWidth + 3.0f), 0.0f);
 }
 
+juce::Rectangle<float> PadButton::lockBounds() const
+{
+    return muteBounds().translated (-(switchWidth + 3.0f), 0.0f);
+}
+
 bool PadButton::isMuted() const
 {
     return processor.parameters.getRawParameterValue (KitParams::padId (index, KitParams::Pad::mute))->load() > 0.5f;
@@ -232,8 +251,14 @@ void PadButton::updateFlash()
     // Mute and Solo, this pad's and whether it is silenced by another's.
     const auto mix = (isMuted() ? 1 : 0) | (isSoloed() ? 2 : 0) | (isSilenced() ? 4 : 0);
 
-    if (note != shownNote || choke != shownChoke || state != shownSourceState || mix != shownMix)
+    // Discover's lock and role, set from the menu or restored with a session.
+    const auto& discovery = processor.getDiscovery();
+    const auto discoverState = (discovery.isLocked (index) ? 1 : 0) | ((int) discovery.getRole (index) << 1);
+
+    if (note != shownNote || choke != shownChoke || state != shownSourceState || mix != shownMix
+        || discoverState != shownDiscover)
     {
+        shownDiscover = discoverState;
         shownNote = note;
         shownChoke = choke;
         shownSourceState = state;
@@ -360,10 +385,12 @@ void PadButton::paint (juce::Graphics& g)
             auto noteText = KitParams::noteName (processor.getPadNote (index));
             if (chokeGroup > 0)
                 noteText += utf8 ("  \xc2\xb7  CH ") + juce::String (chokeGroup);
+            if (const auto role = processor.getDiscovery().getRole (index); role != discover::DrumRole::none)
+                noteText += utf8 ("  \xc2\xb7  ") + juce::String (discover::info (role).label).toUpperCase();
 
             g.setColour (ink.withMultipliedAlpha (filled ? 0.75f : 1.0f));
             g.setFont (Palette::font (11.0f, true));
-            g.drawText (noteText, noteRow.withTrimmedRight (2.0f * switchWidth + 3.0f + 10.0f), juce::Justification::centredLeft, true);
+            g.drawText (noteText, noteRow.withTrimmedRight (3.0f * switchWidth + 6.0f + 10.0f), juce::Justification::centredLeft, true);
         }
 
         // Between them, 38 high: the waveform, or the invitation to drop one.
@@ -447,6 +474,7 @@ void PadButton::paint (juce::Graphics& g)
                 drawPadSwitch (g, toggle, "SYN", playing || failed, failed ? Palette::warning : colour, ink, 10.0f, alpha);
             }
 
+            drawLockSwitch (g, lockBounds(), processor.getDiscovery().isLocked (index), colour, ink);
             drawPadSwitch (g, muteBounds(), "M", isMuted(), colour, ink, 9.5f);
             drawPadSwitch (g, soloBounds(), "S", isSoloed(), colour, ink, 9.5f);
         }
@@ -477,6 +505,15 @@ void PadButton::mouseDown (const juce::MouseEvent& event)
     toggleHit = false;
 
     // Mute and Solo: flipped, the pad neither selected nor played.
+    if (! event.mods.isPopupMenu() && toggleVisible() && lockBounds().contains (event.position))
+    {
+        toggleHit = true;
+        auto& discovery = processor.getDiscovery();
+        discovery.setLocked (index, ! discovery.isLocked (index));
+        repaint();
+        return;
+    }
+
     if (! event.mods.isPopupMenu() && toggleVisible())
     {
         for (const auto& [area, suffix] : { std::pair { muteBounds(), KitParams::Pad::mute },
@@ -596,6 +633,29 @@ void PadButton::showMenu()
     menu.addItem (3, "Rename...", processor.getPadSample (index) != nullptr);
     menu.addItem (2, "Clear Pad", processor.getPadSample (index) != nullptr);
 
+    // Discover: this pad alone, its lock and its role - and where its sound
+    // came from, which a CC BY licence asks to be named.
+    {
+        auto& discovery = processor.getDiscovery();
+        const auto& sound = discovery.getSound (index);
+        const auto hasRole = discovery.getRole (index) != discover::DrumRole::none;
+        menu.addSeparator();
+        menu.addItem (randomSoundItem, "Random Sound", hasRole && ! discovery.isBusy());
+        menu.addItem (similarSoundItem, "Similar Sound", hasRole && sound.isValid() && ! discovery.isBusy());
+        menu.addItem (lockItem, "Lock", true, discovery.isLocked (index));
+
+        juce::PopupMenu roles;
+        roles.addItem (roleItem, "None", true, ! hasRole);
+        for (auto role : discover::allRoles)
+            roles.addItem (roleItem + (int) role, discover::info (role).label, true, discovery.getRole (index) == role);
+        menu.addSubMenu ("Role", roles);
+
+        if (sound.isValid())
+            menu.addItem (openSoundItem, utf8 ("\xe2\x80\x9c") + sound.name + utf8 ("\xe2\x80\x9d by ") + sound.author
+                                             + " (" + sound.license + utf8 (") \xe2\x86\x97"));
+        menu.addSeparator();
+    }
+
     // How the pad looks: one of twelve, any at all, or its group's again.
     {
         juce::PopupMenu colours;
@@ -668,6 +728,27 @@ void PadButton::showMenu()
         if (result == 4)
         {
             safe->exportSamples();
+            return;
+        }
+
+        auto& discovery = safe->processor.getDiscovery();
+
+        if (result == randomSoundItem)   { discovery.randomizePad (safe->index); return; }
+        if (result == similarSoundItem)  { discovery.varyPad (safe->index); return; }
+        if (result == lockItem)          { discovery.setLocked (safe->index, ! discovery.isLocked (safe->index)); safe->repaint(); return; }
+
+        if (result == openSoundItem)
+        {
+            const auto& sound = discovery.getSound (safe->index);
+            if (sound.source == "freesound")
+                juce::URL ("https://freesound.org/s/" + sound.id + "/").launchInDefaultBrowser();
+            return;
+        }
+
+        if (result >= roleItem && result <= roleItem + (int) discover::DrumRole::fx)
+        {
+            discovery.setRole (safe->index, (discover::DrumRole) (result - roleItem));
+            safe->repaint();
             return;
         }
 

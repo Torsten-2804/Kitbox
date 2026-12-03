@@ -257,6 +257,20 @@ KitboxProcessor::KitboxProcessor()
     for (auto& hit : pendingHits)
         hit.store (0.0f);
 
+    {
+        juce::PropertiesFile::Options options;
+        options.applicationName     = "Discover";
+        options.filenameSuffix      = ".settings";
+        options.folderName          = JucePlugin_Name;
+        options.osxLibrarySubFolder = "Application Support";
+        options.getDefaultFile().getParentDirectory().createDirectory();
+        discoverSettings = std::make_unique<juce::PropertiesFile> (options);
+    }
+
+    freesound = std::make_shared<discover::FreesoundSource> (getFreesoundKey(), discoverFolder().getChildFile ("Freesound"));
+    freesound->setSimilaritySpace (discoverSettings->getValue ("similaritySpace", "laion_clap"));
+    discovery.setSource (freesound);
+
     loader.startThread();
     startTimerHz (20);
 }
@@ -412,7 +426,15 @@ juce::AudioProcessorEditor* KitboxProcessor::createEditor()
 //  saves whatever the last flush left there. copyState() flushes first.
 void KitboxProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
-    destData = KitFile::write (parameters.copyState(), padOriginals, synthsForSaving());
+    destData = KitFile::write (stateForSaving(), padOriginals, synthsForSaving());
+}
+
+juce::ValueTree KitboxProcessor::stateForSaving()
+{
+    auto state = parameters.copyState();
+    state.removeChild (state.getChildWithName (discover::KitDiscovery::treeType), nullptr);
+    state.appendChild (discovery.toValueTree(), nullptr);
+    return state;
 }
 
 KitFile::Synths KitboxProcessor::synthsForSaving() const
@@ -485,6 +507,18 @@ juce::Result KitboxProcessor::applyKit (const KitFile::Contents& kit)
         params.setProperty (KitParams::propHumanizeRange, KitParams::humanizeRange, nullptr);
     }
 
+    // Discover's pads travel in the state but are not parameters: taken out
+    // here, given to the controller. A kit from before Discover has none, and
+    // its pads hold nothing Discover found.
+    const auto discoverTree = params.getChildWithName (discover::KitDiscovery::treeType);
+    params.removeChild (discoverTree, nullptr);
+
+    if (discoverTree.isValid())
+        discovery.fromValueTree (discoverTree);
+    else
+        for (int pad = 0; pad < KitParams::numPads; ++pad)
+            discovery.forgetPad (pad);
+
     parameters.replaceState (params);
     transmuter.cancelAll();
 
@@ -520,7 +554,7 @@ juce::Result KitboxProcessor::saveKit (const juce::File& file)
     setKitFile (file);
     setKitName (file.getFileNameWithoutExtension());
 
-    const auto state = KitFile::write (parameters.copyState(), padOriginals, synthsForSaving());
+    const auto state = KitFile::write (stateForSaving(), padOriginals, synthsForSaving());
 
     // replaceWithData writes a temporary file and moves it into place. Opening
     // the file with createOutputStream would append to an existing kit.
@@ -623,6 +657,7 @@ void KitboxProcessor::play (int pad, SampleData::Ptr sample)
 
 void KitboxProcessor::clearPad (int pad)
 {
+    discovery.forgetPad (pad);
     setPadSample (pad, nullptr);
     padErrors[(size_t) pad].clear();
     sendChangeMessage();
@@ -863,6 +898,7 @@ void KitboxProcessor::swapPads (int a, int b)
     // Everything that is the sound moves: sample, synth, the Transmute choice.
     // A fit still running belongs to the old place; it is started again here.
     const auto ia = (size_t) a, ib = (size_t) b;
+    discovery.swapPads (a, b);
     transmuter.cancel (a);
     transmuter.cancel (b);
     ++padGeneration[ia];
@@ -925,12 +961,57 @@ void KitboxProcessor::loadFiles (int pad, juce::Array<juce::File> files)
 
     for (int i = 0; i < files.size() && pad + i < KitParams::numPads; ++i)
     {
+        discovery.forgetPad (pad + i);
         ++loadingCount[(size_t) (pad + i)];
         padErrors[(size_t) (pad + i)].clear();
         loader.add (pad + i, files[i]);
     }
 
     sendChangeMessage();
+}
+
+void KitboxProcessor::loadDiscovered (int pad, const juce::File& file)
+{
+    if (pad < 0 || pad >= KitParams::numPads)
+        return;
+
+    ++loadingCount[(size_t) pad];
+    padErrors[(size_t) pad].clear();
+    loader.add (pad, file);
+    sendChangeMessage();
+}
+
+juce::File KitboxProcessor::discoverFolder()
+{
+   #if JUCE_MAC
+    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
+               .getChildFile ("Application Support").getChildFile (JucePlugin_Name).getChildFile ("Discover");
+   #else
+    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
+               .getChildFile (JucePlugin_Name).getChildFile ("Discover");
+   #endif
+}
+
+juce::String KitboxProcessor::getFreesoundKey() const
+{
+    const auto stored = discoverSettings->getValue ("freesoundApiKey");
+    return stored.isNotEmpty() ? stored : juce::SystemStats::getEnvironmentVariable ("KITBOX_FREESOUND_KEY", {});
+}
+
+void KitboxProcessor::setFreesoundKey (const juce::String& key)
+{
+    discoverSettings->setValue ("freesoundApiKey", key.trim());
+    discoverSettings->saveIfNeeded();
+    freesound->setApiKey (getFreesoundKey());
+    discovery.sendChangeMessage();
+}
+
+void KitboxProcessor::setSimilaritySpace (const juce::String& space)
+{
+    discoverSettings->setValue ("similaritySpace", space);
+    discoverSettings->saveIfNeeded();
+    freesound->setSimilaritySpace (space);
+    discovery.setSource (freesound);   // its neighbour lists were for the old space
 }
 
 void KitboxProcessor::playPad (int pad, float velocity)

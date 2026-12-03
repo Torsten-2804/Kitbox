@@ -61,6 +61,8 @@ public:
     /** Mute and Solo, bottom right; shown on a pad holding a sample. */
     juce::Rectangle<float> muteBounds() const;
     juce::Rectangle<float> soloBounds() const;
+    /** Lock, left of Mute: Discover's Random, Vary and History pass the pad by. */
+    juce::Rectangle<float> lockBounds() const;
     bool isMuted() const;
     bool isSoloed() const;
     /** Muted, or another pad soloed and this one not. */
@@ -104,7 +106,7 @@ private:
     const int index;
     bool selected = false, dropHover = false, dragStarted = false, toggleHit = false;
     int lastHitCount = 0;
-    int shownNote = -1, shownChoke = -1, shownSourceState = -1, shownMix = -1;
+    int shownNote = -1, shownChoke = -1, shownSourceState = -1, shownMix = -1, shownDiscover = -1;
     PadSource lastSynthSource = PadSource::automatic;
     float flash = 0.0f;
 

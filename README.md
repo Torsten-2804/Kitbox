@@ -175,6 +175,41 @@ The two digits are the pad. At most 16 originals and 16 synths. Kits and
 sessions from before 0.7.0, and the kits Transmute's *Export Kitbox Kit*
 writes, still load.
 
+## Discover
+
+Random kits and variations of them, from a sample service - the idea of XO's
+and Rando's dice, with the similarity search done by the service. The strip
+under the header:
+
+- **Random** - every unlocked pad gets a random sound of its role.
+- **Vary** - every unlocked pad gets a sound similar to the one it has, from
+  the service's similarity search. **Variation** sets how far: at 0 the
+  closest sound, at 100 % anywhere among the 30 closest. A variation of a
+  variation keeps walking; the arrows go back and forth through the kits of
+  this sitting.
+- **Style** narrows every search: 808, lofi, acoustic, or your own words.
+- **Lock** (the padlock left of M and S) - Random, Vary and the history pass
+  the pad by.
+- **Role** (right-click a pad) - what the pad searches for. The default
+  layout follows the rows: Kick, Snare, Hat, Perc. Right-click also has
+  Random Sound and Similar Sound for one pad, and the sound's source page.
+
+A whole kit lands at once: the pads are searched and downloaded in parallel,
+and the processor gets them when every pad has its file. Roles, locks and the
+sounds found travel with the session and with saved kits.
+
+The first backend is **Freesound** (APIv2, token authentication). Put your key
+in under Settings > Freesound API Key (freesound.org > Settings > API
+credentials). Previews (OGG, ~192 kbps) are played, cached in
+`~/Library/Application Support/Kitbox/Discover/Freesound`, and do not count
+against Freesound's original downloads. Every request is timed into
+`api-log.csv` there (Settings > Show API Log) - see `Design/Discover.md` for
+what that is for.
+
+The service sits behind one interface, `Source/Discover/SampleSource.h`:
+`random`, `similar`, `fetch`. The Loopcloud Open API is meant to be the next
+implementation of it.
+
 ## Building
 
     Scripts/build.sh     # Release build + KitboxCheck + EditorShot (panel PNG in build/shots)
@@ -182,6 +217,14 @@ writes, still load.
     Scripts/package.sh   # build + checks, then the AU/VST3 installer in build/
 
 JUCE is expected at `~/JUCE`. No AUv3 on purpose - see the note in `CMakeLists.txt`.
+
+`DiscoverCheck` checks Discover against a fake catalogue whose answers are
+known; `DiscoverCheck --live` talks to Freesound (key in `KITBOX_FREESOUND_KEY`).
+
+The plugin and its checks also build on Linux (CI, cloud sessions):
+`Source/Transmute/AccelerateCompat.h` stands in for Accelerate there, and the
+AudioConverter and libdispatch calls have portable fallbacks. The macOS build
+does not use any of it.
 
 ## Licence
 
