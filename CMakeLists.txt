@@ -69,6 +69,13 @@ endif()
 
 set(JUCE_PATH "$ENV{HOME}/JUCE" CACHE PATH "Path to the JUCE framework")
 
+# Accelerate and AudioToolbox on the Mac; elsewhere AccelerateCompat.h stands in.
+# Written as whole items: a generator expression would split "-framework X" in two.
+set(KITBOX_APPLE_FRAMEWORKS "")
+if(APPLE)
+    set(KITBOX_APPLE_FRAMEWORKS "-framework Accelerate" "-framework AudioToolbox")
+endif()
+
 if(NOT EXISTS "${JUCE_PATH}/CMakeLists.txt")
     message(FATAL_ERROR "JUCE not found at ${JUCE_PATH}. Pass -DJUCE_PATH=/path/to/JUCE.")
 endif()
@@ -160,8 +167,7 @@ target_compile_definitions(Kitbox PUBLIC
     JUCE_REPORT_APP_USAGE=0)
 
 target_link_libraries(Kitbox PRIVATE
-    $<$<PLATFORM_ID:Darwin>:-framework Accelerate>
-    $<$<PLATFORM_ID:Darwin>:-framework AudioToolbox>
+    ${KITBOX_APPLE_FRAMEWORKS}
     juce::juce_audio_utils
     juce::juce_dsp
     juce::juce_gui_extra
@@ -190,8 +196,7 @@ target_compile_definitions(KitboxCheck PUBLIC
     JUCE_REPORT_APP_USAGE=0)
 
 target_link_libraries(KitboxCheck PRIVATE
-    $<$<PLATFORM_ID:Darwin>:-framework Accelerate>
-    $<$<PLATFORM_ID:Darwin>:-framework AudioToolbox>
+    ${KITBOX_APPLE_FRAMEWORKS}
     juce::juce_audio_basics
     juce::juce_audio_formats
     juce::juce_data_structures

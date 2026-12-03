@@ -864,7 +864,7 @@ void KitboxEditor::showKitMenu()
     menu.addItem (loadItem, utf8 ("Load Kit\xe2\x80\xa6"));
     menu.addItem (revealItem, "Show Presets Folder");
 
-    menu.showMenuAsync (panelMenu (kitField).withMinimumWidth (juce::roundToInt (kitField.getWidth() * panel.getTransform().mat00)),
+    menu.showMenuAsync (panelMenu (kitField).withMinimumWidth (juce::roundToInt ((float) kitField.getWidth() * panel.getTransform().mat00)),
                         [safe = juce::Component::SafePointer<KitboxEditor> (this), files, presets] (int result)
     {
         if (safe == nullptr || result == 0)

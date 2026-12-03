@@ -17,9 +17,9 @@ namespace discover
 
         if (! runner)
         {
-            runner = [this] (std::function<void()> work, std::function<void()> done)
+            runner = [this] (std::function<void()> workIn, std::function<void()> doneIn)
             {
-                workers.addJob ([work = std::move (work), done = std::move (done), flag = alive]
+                workers.addJob ([work = std::move (workIn), done = std::move (doneIn), flag = alive]
                 {
                     work();
                     juce::MessageManager::callAsync ([done, flag]
