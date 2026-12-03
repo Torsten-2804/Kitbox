@@ -1,0 +1,224 @@
+#!/usr/bin/env python3
+"""loopcloud_probe.py - what Discover will find in this Loopcloud library, and how fast.
+
+Run it with Loopcloud running and logged in:
+
+    python3 Scripts/loopcloud_probe.py
+
+It prints:
+  - the tags of the one-shots, by category, in the library, with counts: the real
+    names the pad roles should search for (LoopcloudSource.cpp guesses them);
+  - per pad role, how many one-shots its search finds, with examples;
+  - how long search, info and content take.
+
+It never prints a token. It uses Kitbox's own token if Kitbox has one
+(Settings > Source > Loopcloud, then Random once); otherwise it asks Loopcloud
+for access as "Kitbox probe", and keeps that token in ~/.kitbox-loopcloud-probe-token.
+
+Standard library only.
+"""
+
+import json
+import os
+import re
+import statistics
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections import Counter
+from pathlib import Path
+
+API = "http://127.0.0.1:45758/open/v1"
+SETTINGS = Path.home() / "Library/Application Support/Kitbox/Discover.settings"
+PROBE_TOKEN = Path.home() / ".kitbox-loopcloud-probe-token"
+
+# Keep in step with roleTerms() in Source/Discover/LoopcloudSource.cpp.
+ROLES = {
+    "Kick":     '(tag:Kick OR kick)',
+    "808":      '(tag:808 OR 808)',
+    "Tom":      '(tag:Tom OR tag:Toms OR tom)',
+    "Snare":    '(tag:Snare OR snare)',
+    "Clap":     '(tag:Clap OR clap)',
+    "Rim":      '(tag:Rimshot OR rim)',
+    "Hat":      '((tag:Hihat OR "tag:Hi Hat" OR hat) AND (NOT open))',
+    "Open Hat": '((tag:Hihat OR "tag:Hi Hat" OR hat) AND open)',
+    "Cymbal":   '(tag:Cymbal OR cymbal OR crash OR ride)',
+    "Shaker":   '(tag:Shaker OR shaker)',
+    "Perc":     '(tag:Percussion OR perc)',
+    "FX":       '(tag:FX OR fx)',
+}
+ONE_SHOTS = '"tag:One Shots"'
+
+
+class ApiError(Exception):
+    def __init__(self, status, message):
+        super().__init__(f"{status}: {message}")
+        self.status = status
+
+
+def call(path, token=None, body=None):
+    request = urllib.request.Request(API + path)
+    if token:
+        request.add_header("Authorization", "Bearer " + token)
+    if body is not None:
+        request.data = json.dumps(body).encode()
+        request.add_header("Content-Type", "application/json")
+    started = time.monotonic()
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            data = response.read()
+            return data, (time.monotonic() - started) * 1000
+    except urllib.error.HTTPError as error:
+        try:
+            message = json.loads(error.read())["error"]
+        except (ValueError, KeyError):
+            message = error.reason
+        raise ApiError(error.code, message) from None
+    except urllib.error.URLError:
+        sys.exit("Could not reach Loopcloud. Is it running?")
+
+
+def call_json(path, token=None, body=None):
+    data, ms = call(path, token, body)
+    return json.loads(data), ms
+
+
+def kitbox_token():
+    try:
+        match = re.search(r'name="loopcloudToken" val="([^"]*)"', SETTINGS.read_text())
+        return match.group(1) if match and match.group(1) else None
+    except OSError:
+        return None
+
+
+def working(token):
+    try:
+        search(token, ONE_SHOTS)
+        return True
+    except ApiError as error:
+        if error.status == 401:
+            return False
+        raise
+
+
+def get_token():
+    for candidate, where in ((kitbox_token(), "Kitbox's"),
+                             (PROBE_TOKEN.read_text().strip() if PROBE_TOKEN.exists() else None, "the probe's")):
+        if candidate and working(candidate):
+            print(f"Using {where} token.")
+            return candidate
+
+    request = call_json("/access/request", body={"name": "Kitbox probe"})[0]["request"]
+    print('Loopcloud is asking whether to allow "Kitbox probe". Answer in its window...')
+    while True:
+        answer = call_json("/access/request/" + request)[0]
+        if answer["status"] == "approved":
+            descriptor = os.open(PROBE_TOKEN, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(descriptor, "w") as file:
+                file.write(answer["token"])
+            return answer["token"]
+        if answer["status"] != "pending":
+            sys.exit("Access was not given: " + answer["status"])
+        time.sleep(1)
+
+
+def tag_parts(tag):
+    """(category, name) of a tag, whatever shape the API sends it in."""
+    if isinstance(tag, dict):
+        category = tag.get("categoryName") or tag.get("category") or "?"
+        if isinstance(category, dict):
+            category = category.get("name", "?")
+        return str(category), str(tag.get("name") or tag.get("tag") or tag)
+    return "?", str(tag)
+
+
+def search(token, query, page=0, seed=None, tags=False):
+    params = {"query": query, "page": page}
+    if seed is not None:
+        params["randomSeed"] = seed
+    if tags:
+        params["tags"] = "true"
+    return call_json("/search?" + urllib.parse.urlencode(params), token)
+
+
+def main():
+    status = call_json("/status")[0]
+    print(f"Loopcloud {status.get('loopcloud')}, API {status.get('version')}, state {status.get('state')}")
+    if status.get("state") != "ready":
+        sys.exit("Log in to Loopcloud (or wait for it to open the library), then run this again.")
+
+    token = get_token()
+    search_ms = []
+
+    # 1. The tags the library's one-shots carry, by category.
+    print("\nTags of the one-shots (a random sample of up to 600):")
+    by_category = {}
+    seen = 0
+    example_tags = None
+    for page in range(40):
+        items, ms = search(token, ONE_SHOTS, page, seed=1, tags=True)
+        search_ms.append(ms)
+        if not items:
+            break
+        for item in items:
+            if not item.get("isAudio"):
+                continue
+            seen += 1
+            tags = item.get("tags") or []
+            if tags and not example_tags:
+                example_tags = json.dumps(tags[:4])[:300]
+            for tag in tags:
+                category, name = tag_parts(tag)
+                by_category.setdefault(category, Counter())[name] += 1
+        if seen >= 600:
+            break
+    print(f"  {seen} one-shots read")
+    print(f"  tags as sent: {example_tags or 'none - the search sent no tags'}")
+    for category, counts in sorted(by_category.items(), key=lambda kv: -sum(kv[1].values())):
+        shown = ", ".join(f"{name} {n}" for name, n in counts.most_common(40))
+        print(f"  {category}: {shown}")
+
+    # 2. What each pad role finds.
+    print("\nPad roles (first two pages of a random order):")
+    uuids = []
+    for role, terms in ROLES.items():
+        query = f"{terms} AND {ONE_SHOTS}"
+        found = []
+        for page in range(2):
+            items, ms = search(token, query, page, seed=7)
+            search_ms.append(ms)
+            if not items:
+                break
+            found += [item for item in items if item.get("isAudio")]
+        examples = ", ".join(item["name"] for item in found[:3])
+        print(f"  {role:<9} {len(found):>4}{'+' if len(found) else ' '}  {examples}")
+        uuids += [item["uuid"] for item in found[:3]]
+
+    # 3. Timing.
+    info_ms = []
+    analysed = 0
+    for uuid in uuids[:20]:
+        info, ms = call_json(f"/item/{uuid}/info", token)
+        info_ms.append(ms)
+        if float(info.get("attributes", {}).get("audio_analysisVersion", "0") or 0) > 0:
+            analysed += 1
+
+    print("\nTiming:")
+    if search_ms:
+        print(f"  search   {len(search_ms):>3} requests, median {statistics.median(search_ms):.0f} ms, slowest {max(search_ms):.0f} ms")
+    if info_ms:
+        print(f"  info     {len(info_ms):>3} requests, median {statistics.median(info_ms):.0f} ms, slowest {max(info_ms):.0f} ms"
+              f"  ({analysed} of {len(info_ms)} analysed)")
+    if uuids:
+        info = call_json(f"/item/{uuids[0]}/info", token)[0]
+        data, ms = call(f"/item/{uuids[0]}/content?wav=true", token)
+        print(f"  content    1 request,  {ms:.0f} ms, {len(data) // 1024} KB as WAV (quality before: {info.get('quality')})")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except ApiError as error:
+        sys.exit(f"Loopcloud answered {error}")

@@ -54,7 +54,8 @@ namespace discover
         void setSimilaritySpace (const juce::String& space);
         juce::String getSimilaritySpace() const;
 
-        ApiLog& getLog() noexcept { return log; }
+        ApiLog* getLog() override { return &log; }
+        int getRequestLimitPerMinute() const override { return 60; }
 
         static constexpr const char* apiRoot = "https://freesound.org/apiv2/";
         static constexpr int pageSize = 50;

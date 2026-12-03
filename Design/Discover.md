@@ -3,8 +3,9 @@
 Discover exists to find out whether a sample API is usable from inside a
 plugin - not on paper, in the workflow of XO's and Rando's dice: a random kit,
 then variations of it by similarity, one click each. Freesound is the first
-backend because it already has a similarity search; the Loopcloud Open API is
-the one this is meant to judge.
+backend because it already has a similarity search; the Loopcloud Local API
+(v1.0, served by the Loopcloud app on this machine) is the one this is meant
+to judge, and the second backend. Settings > Source switches between them.
 
 ## The seam
 
@@ -70,12 +71,59 @@ meant for this.
 - What that means: on Freesound, similarity cannot be narrowed to a role on
   the server. A variation of a hat is "the nearest sounds, whatever they
   are, short enough" - the role is held only by the embedding and by the
-  client. That is requirement 1 below, met by neither Freesound today nor,
-  so far, anything we have seen of Loopcloud.
+  client. That is requirement 1 above, met by neither Freesound today nor
+  Loopcloud's v1.0 (see below).
 - Counts differ between the spaces for the same seed: 8014 results in
   `laion_clap` (also the default space), 700164 in `freesound_classic`.
   Whether CLAP covers only part of the catalogue or caps its neighbour
   list is not documented; worth asking.
+
+## Loopcloud Local API v1.0 - first reading
+
+What v1.0 gives a plugin: `status`, access by request, `search`, an item's
+`info` and its `content`. What `LoopcloudSource` makes of it, and what that
+shows:
+
+- **Access is right for a plugin.** No browser, no key to paste: the plugin
+  asks, Loopcloud shows an Allow window, the token comes back once. Revoking
+  is a 401, and the plugin simply asks again. Requirement 8 is met.
+- **Random is met.** `randomSeed` gives a random order of a filtered search;
+  Random takes a sound from its first page. Requirement 3.
+- **Roles depend on the tags.** A search is tags plus words in names, with
+  AND/OR/NOT. Whether "closed hat" and "open hat", "808" and "kick" can be
+  told apart is a question of the library's tags, which only a real library
+  answers: `Scripts/loopcloud_probe.py` lists them. Until then the role
+  queries are guesses with name words as a fallback. Requirement 4: open.
+- **No similarity search.** Vary is made by the plugin: a pool of up to 160
+  one-shots of the role (12 search pages at most), each one's `audio_`
+  analysis from `info`, and the nearest by distance over 12 of those
+  measures (brightness, punch, attack, decay, length, level, width...).
+  It works, but the first Vary of a role costs one `info` request per pool
+  item - about 170 requests where Freesound needs one - and it only finds
+  neighbours inside that pool. Kept on disk (`analyses.csv`), so it is
+  paid once per library, not per click. Requirements 1 and 2: not met.
+- **The user's library only.** Bought packs, own files, cloud storage - not
+  the store. A random kit from what you own is useful; discovery of what you
+  do not own yet, which is the point of the dice for a store, is not
+  possible. Biggest gap for the purpose.
+- **One search at a time per tool.** Searches are serialised inside the
+  plugin; two plugin instances share one token and could still collide.
+  Sixteen pads mean sixteen searches in a row.
+- **Rights**: the audio is the user's own or bought content, so embedding it
+  in a session is the user's licence, not a question for the API. Preview
+  quality for items not on disk: to be confirmed. Requirement 7: open for
+  previews.
+
+### Asked of the next version
+
+1. `GET /item/<uuid>/similar` - nearest items, with a filter (the search's
+   query) and a distance. Removes the pool and the ~170 `info` calls.
+2. Store search (or a flag for it), so Random and Vary can find what the
+   user does not own yet.
+3. The `audio_` attributes in search results (or a batch `info`).
+4. A tags route: the tag names by category, to build role queries from.
+5. More than one search at a time per tool, or a batch search.
+6. A clear word on embedding previews in a saved session.
 
 ## What to measure
 

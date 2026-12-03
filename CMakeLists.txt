@@ -144,7 +144,8 @@ set(KITBOX_CORE_SOURCES
 # the Loopcloud Open API next). No UI in here, so DiscoverCheck links it as is.
 set(KITBOX_DISCOVER_SOURCES
     Source/Discover/KitDiscovery.cpp
-    Source/Discover/FreesoundSource.cpp)
+    Source/Discover/FreesoundSource.cpp
+    Source/Discover/LoopcloudSource.cpp)
 
 set(KITBOX_UI_SOURCES
     Source/UI/Controls.cpp

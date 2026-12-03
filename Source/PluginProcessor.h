@@ -28,6 +28,7 @@
 #include "Engine/PadTransmuter.h"
 #include "ParameterIds.h"
 #include "Discover/FreesoundSource.h"
+#include "Discover/LoopcloudSource.h"
 #include "Discover/KitDiscovery.h"
 
 class KitboxProcessor : public juce::AudioProcessor,
@@ -181,6 +182,12 @@ public:
 
     discover::KitDiscovery& getDiscovery() noexcept { return discovery; }
     discover::FreesoundSource& getFreesound() noexcept { return *freesound; }
+    discover::LoopcloudSource& getLoopcloud() noexcept { return *loopcloud; }
+
+    /** "freesound" or "loopcloud": where Random and Vary look. Kept in
+        Discover.settings, the user's choice rather than the kit's. */
+    juce::String getDiscoverSource() const;
+    void setDiscoverSource (const juce::String& id);
 
     /** The user's Freesound API key, kept in Discover.settings next to
         Kitbox.settings - the user's, not the kit's. */
@@ -215,6 +222,8 @@ private:
     static BusesProperties makeBuses();
 
     juce::Result applyKit (const KitFile::Contents& kit);
+    /** Saves Discover.settings, readable by this user only. */
+    void saveDiscoverSettings();
     /** The parameter state with Discover's pads in it, as sessions and kits keep it. */
     juce::ValueTree stateForSaving();
     KitFile::Synths synthsForSaving() const;
@@ -288,8 +297,10 @@ private:
     PadTransmuter transmuter { [this] { triggerAsyncUpdate(); } };
 
     // Last, so it goes first: its workers finish before the loader they feed.
+    std::shared_ptr<bool> discoverAlive = std::make_shared<bool> (true);   // for callbacks from Discover's workers
     std::unique_ptr<juce::PropertiesFile> discoverSettings;
     std::shared_ptr<discover::FreesoundSource> freesound;
+    std::shared_ptr<discover::LoopcloudSource> loopcloud;
     discover::KitDiscovery discovery { [this] (int pad, const juce::File& file) { loadDiscovered (pad, file); } };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (KitboxProcessor)

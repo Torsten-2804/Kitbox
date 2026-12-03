@@ -327,7 +327,8 @@ void KitboxEditor::showSettingsMenu()
         sizes.addItem (percent, juce::String (percent) + " %", true, std::abs (current - scale) < 0.01);
     }
 
-    constexpr int themeItem = 1000, revealItem = 1001, keyItem = 1002, clapItem = 1003, classicItem = 1004, logItem = 1005;
+    constexpr int themeItem = 1000, revealItem = 1001, keyItem = 1002, clapItem = 1003, classicItem = 1004, logItem = 1005,
+                  freesoundItem = 1006, loopcloudItem = 1007;
     juce::PopupMenu menu;
     menu.addSubMenu ("Window Size", sizes);
     menu.addItem (themeItem, "Dark Panel", true, Palette::dark);
@@ -335,6 +336,13 @@ void KitboxEditor::showSettingsMenu()
     menu.addItem (revealItem, "Show Presets Folder");
     menu.addSeparator();
     menu.addSectionHeader ("Discover");
+    {
+        const auto chosenSource = kitbox.getDiscoverSource();
+        juce::PopupMenu sources;
+        sources.addItem (freesoundItem, "Freesound", true, chosenSource == "freesound");
+        sources.addItem (loopcloudItem, "Loopcloud (your library)", true, chosenSource == "loopcloud");
+        menu.addSubMenu ("Source", sources);
+    }
     menu.addItem (keyItem, utf8 ("Freesound API Key\xe2\x80\xa6"));
     {
         const auto space = kitbox.getFreesound().getSimilaritySpace();
@@ -364,9 +372,14 @@ void KitboxEditor::showSettingsMenu()
             safe->kitbox.setSimilaritySpace ("laion_clap");
         else if (result == classicItem)
             safe->kitbox.setSimilaritySpace ("freesound_classic");
+        else if (result == freesoundItem)
+            safe->kitbox.setDiscoverSource ("freesound");
+        else if (result == loopcloudItem)
+            safe->kitbox.setDiscoverSource ("loopcloud");
         else if (result == logItem)
         {
-            const auto log = KitboxProcessor::discoverFolder().getChildFile ("Freesound").getChildFile ("api-log.csv");
+            const auto folder = safe->kitbox.getDiscoverSource() == "loopcloud" ? "Loopcloud" : "Freesound";
+            const auto log = KitboxProcessor::discoverFolder().getChildFile (folder).getChildFile ("api-log.csv");
             (log.existsAsFile() ? log : log.getParentDirectory()).revealToUser();
         }
         else
@@ -380,15 +393,32 @@ juce::String KitboxEditor::discoverStatusText() const
     auto& discovery = kitbox.getDiscovery();
     juce::String why;
 
-    if (! kitbox.getFreesound().isReady (why))
+    const auto source = discovery.getSource();
+    if (source == nullptr)
+        return "No sample source";
+
+    if (! source->isReady (why))
         return why;
+
+    // What the user has to do while a click waits, such as answering
+    // Loopcloud's window, comes before anything else.
+    if (const auto notice = source->getNotice(); notice.isNotEmpty())
+        return notice;
 
     auto text = discovery.getStatus();
     if (text.isEmpty())
         text = "Random makes a kit, Vary a variation of it. Lock what you like.";
 
-    if (const auto perMinute = kitbox.getFreesound().getLog().requestsInLastMinute(); perMinute > 0)
-        text << utf8 ("   \xc2\xb7   ") << perMinute << " / 60 requests a minute";
+    if (auto* log = source->getLog())
+    {
+        if (const auto perMinute = log->requestsInLastMinute(); perMinute > 0)
+        {
+            text << utf8 ("   \xc2\xb7   ") << perMinute;
+            if (const auto limit = source->getRequestLimitPerMinute(); limit > 0)
+                text << " / " << limit;
+            text << " requests a minute";
+        }
+    }
 
     return text;
 }
@@ -1036,7 +1066,8 @@ void KitboxEditor::layoutPanel()
         const auto buttonRow = [] (juce::Rectangle<int> r) { return r.withSizeKeepingCentre (r.getWidth(), 34); };
 
         discoverTitleArea = row.removeFromLeft (textWidth (Palette::label (12.0f), "DISCOVER") + 14 + 8 + 6
-                                                + textWidth (Palette::font (11.0f, true), "FREESOUND"));
+                                                + juce::jmax (textWidth (Palette::font (11.0f, true), "FREESOUND"),
+                                                              textWidth (Palette::font (11.0f, true), "LOOPCLOUD")));
         row.removeFromLeft (24);
 
         for (auto* button : { &randomButton, &varyButton })
@@ -1167,13 +1198,14 @@ void KitboxEditor::paintPanel (juce::Graphics& g)
         area.removeFromLeft (heading (area, "Discover") + 14);
 
         juce::String why;
-        const auto ready = kitbox.getFreesound().isReady (why);
+        const auto source = kitbox.getDiscovery().getSource();
+        const auto ready = source != nullptr && source->isReady (why);
         g.setColour (ready ? Palette::signal : Palette::warning);
         g.fillEllipse (area.removeFromLeft (8).toFloat().withSizeKeepingCentre (7.0f, 7.0f));
         area.removeFromLeft (6);
         g.setColour (Palette::inkFaint);
         g.setFont (Palette::font (11.0f, true));
-        g.drawText ("FREESOUND", area, juce::Justification::centredLeft);
+        g.drawText (source != nullptr ? source->getName().toUpperCase() : juce::String(), area, juce::Justification::centredLeft);
 
         const auto& discovery = kitbox.getDiscovery();
         g.setFont (Palette::font (11.0f, true));

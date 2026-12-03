@@ -4,6 +4,10 @@
 //
 
 #include "PluginProcessor.h"
+
+#if JUCE_MAC || JUCE_LINUX
+ #include <sys/stat.h>
+#endif
 #include "PluginEditor.h"
 #include "Engine/FxMigration.h"
 
@@ -269,7 +273,23 @@ KitboxProcessor::KitboxProcessor()
 
     freesound = std::make_shared<discover::FreesoundSource> (getFreesoundKey(), discoverFolder().getChildFile ("Freesound"));
     freesound->setSimilaritySpace (discoverSettings->getValue ("similaritySpace", "laion_clap"));
-    discovery.setSource (freesound);
+
+    loopcloud = std::make_shared<discover::LoopcloudSource> (discoverSettings->getValue ("loopcloudToken"),
+                                                             discoverFolder().getChildFile ("Loopcloud"));
+    // The token arrives on a worker once the user clicks Allow in Loopcloud,
+    // or goes when Loopcloud stops accepting it: kept for the next session.
+    loopcloud->onToken = [this, alive = std::weak_ptr<bool> (discoverAlive)] (const juce::String& token)
+    {
+        juce::MessageManager::callAsync ([this, alive, token]
+        {
+            if (alive.expired())
+                return;
+            discoverSettings->setValue ("loopcloudToken", token);
+            saveDiscoverSettings();
+        });
+    };
+
+    setDiscoverSource (getDiscoverSource());
 
     loader.startThread();
     startTimerHz (20);
@@ -1008,17 +1028,43 @@ juce::String KitboxProcessor::getFreesoundKey() const
 void KitboxProcessor::setFreesoundKey (const juce::String& key)
 {
     discoverSettings->setValue ("freesoundApiKey", key.trim());
-    discoverSettings->saveIfNeeded();
+    saveDiscoverSettings();
     freesound->setApiKey (getFreesoundKey());
     discovery.sendChangeMessage();
+}
+
+juce::String KitboxProcessor::getDiscoverSource() const
+{
+    return discoverSettings->getValue ("discoverSource", "freesound") == "loopcloud" ? "loopcloud" : "freesound";
+}
+
+void KitboxProcessor::setDiscoverSource (const juce::String& id)
+{
+    discoverSettings->setValue ("discoverSource", id == "loopcloud" ? "loopcloud" : "freesound");
+    saveDiscoverSettings();
+
+    if (id == "loopcloud")
+        discovery.setSource (loopcloud);
+    else
+        discovery.setSource (freesound);
+}
+
+void KitboxProcessor::saveDiscoverSettings()
+{
+    discoverSettings->saveIfNeeded();
+   #if JUCE_MAC || JUCE_LINUX
+    // A key and a token are in there: this user's eyes only.
+    ::chmod (discoverSettings->getFile().getFullPathName().toRawUTF8(), 0600);
+   #endif
 }
 
 void KitboxProcessor::setSimilaritySpace (const juce::String& space)
 {
     discoverSettings->setValue ("similaritySpace", space);
-    discoverSettings->saveIfNeeded();
+    saveDiscoverSettings();
     freesound->setSimilaritySpace (space);
-    discovery.setSource (freesound);   // its neighbour lists were for the old space
+    if (getDiscoverSource() == "freesound")
+        discovery.setSource (freesound);   // its neighbour lists were for the old space
 }
 
 void KitboxProcessor::playPad (int pad, float velocity)

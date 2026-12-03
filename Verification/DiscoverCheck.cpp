@@ -15,6 +15,7 @@
 #include <juce_events/juce_events.h>
 
 #include "Discover/FreesoundSource.h"
+#include "Discover/LoopcloudSource.h"
 #include "Discover/KitDiscovery.h"
 
 #include <cstdio>
@@ -44,7 +45,8 @@ namespace
     public:
         explicit FakeSource (const juce::File& folderToUse) : folder (folderToUse) {}
 
-        juce::String getName() const override { return "Fake"; }
+        juce::String getName() const override { return name; }
+        juce::String name = "Fake";
 
         bool isReady (juce::String& why) const override
         {
@@ -403,6 +405,282 @@ namespace
         folder.deleteRecursively();
     }
 
+
+    /** A Loopcloud that answers as the Local API v1.0 documents it: kicks
+        whose analysis puts kick n at n on two measures, so the nearest to
+        kick 10 are 9 and 11. */
+    struct FakeLoopcloud
+    {
+        juce::String state = "ready";
+        int pendingPolls = 2;        // answers "pending" this often before "approved"
+        juce::String answer = "approved";
+        bool revoke = false;         // every library route answers 401
+        bool running = true;
+        std::map<juce::String, int> calls;
+        juce::StringArray queries;
+        juce::String noticeWhileAsking;
+        discover::LoopcloudSource* source = nullptr;
+
+        static juce::String uuidFor (int n) { return "00000000-0000-4000-8000-" + juce::String (n).paddedLeft ('0', 12); }
+
+        juce::var item (int n, bool audio = true) const
+        {
+            juce::DynamicObject::Ptr o = new juce::DynamicObject();
+            o->setProperty ("uuid", uuidFor (n));
+            o->setProperty ("name", "Kick " + juce::String (n) + ".wav");
+            o->setProperty ("isAudio", audio);
+            o->setProperty ("ownership", "BoughtContent");
+            o->setProperty ("productId", 2064);
+            return juce::var (o.get());
+        }
+
+        juce::var infoFor (int n) const
+        {
+            juce::DynamicObject::Ptr a = new juce::DynamicObject();
+            const bool analysed = n != 13;   // kick 13 was never analysed
+            a->setProperty ("audio_analysisVersion", analysed ? "0.2" : "0.0");
+            a->setProperty ("audio_spectralCentroid", juce::String (100.0 * std::exp (0.1 * n)));
+            a->setProperty ("audio_thumpStrength", juce::String (0.05 * n));
+            a->setProperty ("audio_lengthExcludingSilence", n == 17 ? "4.0" : "0.4");   // 17 is far too long for a kick
+            a->setProperty ("audio_fileDuration", "0.5");
+            juce::DynamicObject::Ptr o = new juce::DynamicObject();
+            o->setProperty ("attributes", juce::var (a.get()));
+            o->setProperty ("item", item (n));
+            return juce::var (o.get());
+        }
+
+        static int reply (juce::MemoryBlock& out, const juce::var& json, int status)
+        {
+            out.reset();
+            out.append (juce::JSON::toString (json, true).toRawUTF8(), juce::JSON::toString (json, true).getNumBytesAsUTF8());
+            return status;
+        }
+
+        static juce::var error (const juce::String& message)
+        {
+            juce::DynamicObject::Ptr o = new juce::DynamicObject();
+            o->setProperty ("error", message);
+            return juce::var (o.get());
+        }
+
+        int operator() (const juce::URL& url, const juce::String& post, juce::MemoryBlock& out)
+        {
+            if (! running)
+                return 0;
+
+            const auto path = url.toString (false).fromFirstOccurrenceOf ("/open/v1/", false, false);
+            const auto route = path.upToFirstOccurrenceOf ("/", false, false);
+            // "access" counts the requests for access, "poll" the asking after the answer.
+            ++calls[route == "item"              ? path.fromLastOccurrenceOf ("/", false, false)
+                    : path.startsWith ("access/request/") ? juce::String ("poll") : route];
+
+            if (route == "status")
+            {
+                juce::DynamicObject::Ptr o = new juce::DynamicObject();
+                o->setProperty ("state", state);
+                return reply (out, juce::var (o.get()), 200);
+            }
+            if (path == "access/request")
+            {
+                jassert (post.contains ("Kitbox"));
+                juce::DynamicObject::Ptr o = new juce::DynamicObject();
+                o->setProperty ("request", "r1");
+                return reply (out, juce::var (o.get()), 202);
+            }
+            if (path == "access/request/r1")
+            {
+                juce::DynamicObject::Ptr o = new juce::DynamicObject();
+                if (pendingPolls-- > 0)
+                {
+                    noticeWhileAsking = source->getNotice();
+                    o->setProperty ("status", "pending");
+                }
+                else
+                {
+                    o->setProperty ("status", answer);
+                    if (answer == "approved")
+                        o->setProperty ("token", "t0k3n");
+                }
+                return reply (out, juce::var (o.get()), 200);
+            }
+
+            if (revoke)
+                return reply (out, error ("Access token not recognised"), 401);
+
+            if (route == "search")
+            {
+                const auto query = url.getParameterValues()[url.getParameterNames().indexOf ("query")];
+                const auto page = url.getParameterValues()[url.getParameterNames().indexOf ("page")].getIntValue();
+                queries.add (query);
+                juce::Array<juce::var> items;
+                if (page < 2)                                   // two pages of 12, then the end
+                {
+                    for (int n = page * 12; n < page * 12 + 12; ++n)
+                        items.add (item (n));
+                    items.add (item (99, false));               // artwork: not a sound
+                }
+                return reply (out, juce::var (items), 200);
+            }
+            if (path.endsWith ("/info"))
+            {
+                const auto n = path.fromFirstOccurrenceOf ("item/", false, false).upToFirstOccurrenceOf ("/", false, false)
+                                   .fromLastOccurrenceOf ("-", false, false).getIntValue();
+                return reply (out, infoFor (n), 200);
+            }
+            if (path.endsWith ("/content"))
+            {
+                out.reset();
+                out.append ("RIFFfake", 8);
+                return 200;
+            }
+            return reply (out, error ("No such route"), 404);
+        }
+    };
+
+    void checkLoopcloud()
+    {
+        const auto folder = juce::File::createTempFile ("discover-loopcloud");
+        juce::StringArray tokens;
+
+        FakeLoopcloud fake;
+        auto lc = std::make_unique<LoopcloudSource> ("", folder);
+        fake.source = lc.get();
+        lc->setTransportForTests ([&] (const juce::URL& u, const juce::String& b, juce::MemoryBlock& o) { return fake (u, b, o); });
+        lc->setPollIntervalForTests (1);
+        lc->onToken = [&] (const juce::String& t) { tokens.add (t); };
+
+        // The first click asks for access, waits for the user, keeps the token.
+        juce::Random rng (7);
+        SearchOptions options;
+        auto first = lc->random (DrumRole::kick, options, rng);
+        check (first.ok() && first.value.isValid(), "Loopcloud: a random kick, once allowed",
+               first.error ? first.error->message : juce::String());
+        check (fake.calls["access"] == 1, "access is asked for once", juce::String (fake.calls["access"]));
+        check (fake.noticeWhileAsking.contains ("Allow Kitbox"), "while it waits, the panel says what to do", fake.noticeWhileAsking);
+        check (lc->getNotice().isEmpty(), "and stops saying it once answered");
+        check (tokens == juce::StringArray { "t0k3n" }, "the token goes to the plugin to keep", tokens.joinIntoString (","));
+        check (first.value.source == "loopcloud" && first.value.name.startsWith ("Kick") && ! first.value.name.endsWith (".wav"),
+               "a library item becomes a sound, named without its extension", first.value.name);
+        check (fake.queries[0] == LoopcloudSource::queryFor (DrumRole::kick, {}) && fake.queries[0].contains ("\"tag:One Shots\""),
+               "searched by role, one-shots only", fake.queries[0]);
+
+        // Every sound on the page but one in play: that one comes back.
+        for (int n = 0; n < 12; ++n)
+            if (n != 5)
+                options.excludeIds.add (FakeLoopcloud::uuidFor (n));
+        auto onlyOne = lc->random (DrumRole::kick, options, rng);
+        check (onlyOne.ok() && onlyOne.value.id == FakeLoopcloud::uuidFor (5), "what is in play is not picked again",
+               onlyOne.value.id);
+        check (fake.calls["access"] == 1, "and the token is used, not asked for again");
+
+        // Vary: nearest by Loopcloud's own analysis.
+        SoundRef seed = first.value;
+        seed.id = FakeLoopcloud::uuidFor (10);
+        auto near = lc->similar (seed, DrumRole::kick, {}, 30);
+        check (near.ok() && near.value.size() >= 2, "Loopcloud: neighbours computed from the analysis",
+               near.error ? near.error->message : juce::String ((int) near.value.size()));
+        if (near.value.size() >= 2)
+        {
+            juce::StringArray firstTwo { near.value[0].id, near.value[1].id };
+            check (firstTwo.contains (FakeLoopcloud::uuidFor (9)) && firstTwo.contains (FakeLoopcloud::uuidFor (11)),
+                   "the nearest to kick 10 are 9 and 11", firstTwo.joinIntoString (" "));
+            check (near.value[0].distance <= near.value[1].distance, "nearest first");
+        }
+        juce::StringArray ids;
+        for (auto& s : near.value)
+            ids.add (s.id);
+        check (! ids.contains (seed.id), "without the seed");
+        check (! ids.contains (FakeLoopcloud::uuidFor (13)), "without what was never analysed");
+        check (! ids.contains (FakeLoopcloud::uuidFor (17)), "without what is too long for the role");
+        check (! ids.contains (FakeLoopcloud::uuidFor (99)), "without artwork");
+
+        const auto infos = fake.calls["info"];
+        lc->similar (seed, DrumRole::kick, {}, 30);
+        check (fake.calls["info"] == infos, "a second Vary reads no analysis again", juce::String (fake.calls["info"] - infos));
+
+        // The analyses outlive the session.
+        {
+            FakeLoopcloud fresh;
+            LoopcloudSource again ("t0k3n", folder);
+            fresh.source = &again;
+            again.setTransportForTests ([&] (const juce::URL& u, const juce::String& b, juce::MemoryBlock& o) { return fresh (u, b, o); });
+            auto later = again.similar (seed, DrumRole::kick, {}, 30);
+            check (later.ok() && ! later.value.empty() && fresh.calls["info"] == 0,
+                   "the next session finds the analyses on disk", juce::String (fresh.calls["info"]));
+            check (fresh.calls["access"] == 0, "and a kept token needs no new Allow");
+        }
+
+        // The audio, once.
+        auto file = lc->fetch (first.value);
+        check (file.ok() && file.value.getFileExtension() == ".wav" && file.value.loadFileAsString() == "RIFFfake",
+               "the sound's audio lands as WAV", file.error ? file.error->message : juce::String());
+        const auto contents = fake.calls["content"];
+        lc->fetch (first.value);
+        check (fake.calls["content"] == contents, "and is fetched once");
+
+        // Revoked: the token goes, the next click asks again.
+        fake.revoke = true;
+        auto refused = lc->random (DrumRole::snare, {}, rng);
+        check (refused.error && refused.error->httpStatus == 401, "a revoked token says so");
+        check (tokens.size() == 2 && tokens[1].isEmpty(), "and is forgotten by the plugin too");
+        fake.revoke = false;
+        fake.pendingPolls = 0;
+        auto allowedAgain = lc->random (DrumRole::snare, {}, rng);
+        check (allowedAgain.ok() && fake.calls["access"] == 2, "the next click asks for access again",
+               juce::String (fake.calls["access"]));
+
+        // Denied, logged out, not running.
+        {
+            FakeLoopcloud other;
+            other.answer = "denied";
+            other.pendingPolls = 0;
+            LoopcloudSource denied ("", folder);
+            other.source = &denied;
+            denied.setTransportForTests ([&] (const juce::URL& u, const juce::String& b, juce::MemoryBlock& o) { return other (u, b, o); });
+            auto no = denied.random (DrumRole::kick, {}, rng);
+            check (no.error && no.error->message.contains ("not allowed"), "Deny in Loopcloud's window says so",
+                   no.error ? no.error->message : juce::String());
+
+            other.state = "logged_out";
+            auto out = denied.random (DrumRole::kick, {}, rng);
+            check (out.error && out.error->message.contains ("log in"), "nobody logged in says log in",
+                   out.error ? out.error->message : juce::String());
+
+            other.running = false;
+            auto down = denied.random (DrumRole::kick, {}, rng);
+            check (down.error && down.error->message.contains ("not running"), "Loopcloud closed says start it",
+                   down.error ? down.error->message : juce::String());
+        }
+
+        check (LoopcloudSource::queryFor (DrumRole::snare, "trap") == "(tag:Snare OR snare) AND (\"tag:trap\" OR \"trap\") AND \"tag:One Shots\"",
+               "a style narrows by tag or name", LoopcloudSource::queryFor (DrumRole::snare, "trap"));
+
+        lc.reset();
+        folder.deleteRecursively();
+    }
+
+    void checkSourceSwitch()
+    {
+        Rig rig;
+        rig.discovery->randomize();
+
+        // Freesound's sounds have no neighbours in Loopcloud: after a switch,
+        // Vary gives those pads a random sound of their role instead.
+        auto other = std::make_shared<FakeSource> (rig.folder);
+        other->name = "Other";
+        rig.discovery->setSource (other);
+        rig.discovery->vary();
+
+        int similarCalls = 0;
+        for (int pad = 0; pad < KitDiscovery::numPads; ++pad)
+            similarCalls += other->calls ("similar:" + rig.discovery->getSound (pad).id);
+        check (other->calls ("random") > 0 && similarCalls == 0,
+               "Vary after a source switch: random for the other source's sounds",
+               juce::String (other->calls ("random")) + " random");
+        check (rig.discovery->getStatus().startsWith ("Variation: 16 of 16"), "and every pad still changes",
+               rig.discovery->getStatus());
+    }
+
     void checkForgetAndRoles()
     {
         Rig rig;
@@ -468,7 +746,7 @@ namespace
         check (file.ok() && file.value.getSize() > 1000, "its preview downloads",
                file.error ? file.error->message : juce::String());
 
-        std::printf ("\nRequests:\n%s\n", source->getLog().getSummary().toRawUTF8());
+        std::printf ("\nRequests:\n%s\n", source->getLog()->getSummary().toRawUTF8());
         return 0;
     }
 }
@@ -491,6 +769,8 @@ int main (int argc, char** argv)
         std::printf ("Cache...\n");       checkCache();
         std::printf ("Failures...\n");    checkFailures();
         std::printf ("Freesound forms...\n"); checkFreesoundForms();
+        std::printf ("Loopcloud...\n");  checkLoopcloud();
+        std::printf ("Source switch...\n"); checkSourceSwitch();
         std::printf ("Roles...\n");       checkForgetAndRoles();
         std::printf ("State...\n");       checkState();
     }

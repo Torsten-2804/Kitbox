@@ -650,9 +650,18 @@ void PadButton::showMenu()
             roles.addItem (roleItem + (int) role, discover::info (role).label, true, discovery.getRole (index) == role);
         menu.addSubMenu ("Role", roles);
 
-        if (sound.isValid())
+        if (sound.isValid() && sound.source == "freesound")
             menu.addItem (openSoundItem, utf8 ("\xe2\x80\x9c") + sound.name + utf8 ("\xe2\x80\x9d by ") + sound.author
                                              + " (" + sound.license + utf8 (") \xe2\x86\x97"));
+        else if (sound.isValid())
+        {
+            // Loopcloud: the library item, how the user has it and its pack.
+            juce::StringArray details { sound.author, sound.license };
+            details.removeEmptyStrings();
+            menu.addItem (openSoundItem, utf8 ("\xe2\x80\x9c") + sound.name + utf8 ("\xe2\x80\x9d")
+                                             + (details.isEmpty() ? juce::String() : " (" + details.joinIntoString (", ") + ")"),
+                          false, false);
+        }
         menu.addSeparator();
     }
 

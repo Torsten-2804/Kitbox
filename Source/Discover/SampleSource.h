@@ -97,6 +97,19 @@ namespace discover
 
         virtual juce::String getName() const = 0;
 
+        /** What SoundRef::source says for this source's sounds. */
+        virtual juce::String getId() const { return getName().toLowerCase(); }
+
+        /** Something the user has to do while a call waits - "answer
+            Loopcloud's window" - or empty. Read from the message thread. */
+        virtual juce::String getNotice() const { return {}; }
+
+        /** The requests made, timed; nullptr for a source that keeps none. */
+        virtual class ApiLog* getLog() { return nullptr; }
+
+        /** The service's limit on requests a minute, 0 for none known. */
+        virtual int getRequestLimitPerMinute() const { return 0; }
+
         /** False until the backend has what it needs to talk to its service
             (a key, a login); `why` says what is missing. */
         virtual bool isReady (juce::String& why) const = 0;

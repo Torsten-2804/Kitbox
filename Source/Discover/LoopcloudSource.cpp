@@ -1,0 +1,542 @@
+//
+//  LoopcloudSource.cpp
+//  Kitbox
+//
+
+#include "LoopcloudSource.h"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <numeric>
+
+namespace discover
+{
+    namespace
+    {
+        /** The tags and words a role is found by. Loopcloud matches plain words
+            against file names and tag: against its tag tree; the tag names
+            are a guess until Scripts/loopcloud_probe.py has listed the real
+            ones, so every role also falls back to words in the name. */
+        juce::String roleTerms (DrumRole role)
+        {
+            switch (role)
+            {
+                case DrumRole::kick:      return "(tag:Kick OR kick)";
+                case DrumRole::sub:       return "(tag:808 OR 808)";
+                case DrumRole::tom:       return "(tag:Tom OR tag:Toms OR tom)";
+                case DrumRole::snare:     return "(tag:Snare OR snare)";
+                case DrumRole::clap:      return "(tag:Clap OR clap)";
+                case DrumRole::rim:       return "(tag:Rimshot OR rim)";
+                case DrumRole::hatClosed: return "((tag:Hihat OR \"tag:Hi Hat\" OR hat) AND (NOT open))";
+                case DrumRole::hatOpen:   return "((tag:Hihat OR \"tag:Hi Hat\" OR hat) AND open)";
+                case DrumRole::cymbal:    return "(tag:Cymbal OR cymbal OR crash OR ride)";
+                case DrumRole::shaker:    return "(tag:Shaker OR shaker)";
+                case DrumRole::perc:      return "(tag:Percussion OR perc)";
+                case DrumRole::fx:        return "(tag:FX OR fx)";
+                case DrumRole::none:      break;
+            }
+            return {};
+        }
+
+        juce::String ownershipText (const juce::String& ownership)
+        {
+            if (ownership == "BoughtContent") return "bought";
+            if (ownership == "UserContent")   return "your file";
+            if (ownership == "CloudStorage")  return "cloud storage";
+            return {};
+        }
+
+        double attribute (const juce::var& attributes, const char* name)
+        {
+            return attributes.getProperty (name, "0").toString().getDoubleValue();
+        }
+    }
+
+    LoopcloudSource::LoopcloudSource (const juce::String& initialToken, const juce::File& cacheFolder)
+        : token (initialToken.trim()), cache (cacheFolder), featureFile (cacheFolder.getChildFile ("analyses.csv"))
+    {
+        cache.createDirectory();
+        log.setCsvFile (cache.getChildFile ("api-log.csv"));
+        loadFeatureCache();
+    }
+
+    bool LoopcloudSource::isReady (juce::String&) const
+    {
+        // Access is asked for on the first click: Loopcloud shows its own
+        // window, so there is nothing to set up beforehand.
+        return true;
+    }
+
+    juce::String LoopcloudSource::getNotice() const
+    {
+        const std::lock_guard<std::mutex> guard (lock);
+        return notice;
+    }
+
+    juce::String LoopcloudSource::queryFor (DrumRole role, const juce::String& style)
+    {
+        juce::String query = roleTerms (role);
+        const auto words = style.trim();
+        if (words.isNotEmpty())
+            query << " AND (\"tag:" << words << "\" OR \"" << words << "\")";
+        // Grouped from the right, as Loopcloud reads it: role AND (style AND one-shot).
+        return query + " AND \"tag:One Shots\"";
+    }
+
+    LoopcloudSource::Features LoopcloudSource::featuresFrom (const juce::var& attributes)
+    {
+        if (attribute (attributes, "audio_analysisVersion") <= 0.0)
+            return {};
+
+        const auto logOf = [] (double v, double floor) { return std::log (std::max (v, 0.0) + floor); };
+
+        // Brightness and spectrum, punch and attack, envelope, balance, width:
+        // the measures that tell one kick from another by ear. Logs where the
+        // ear hears ratios.
+        return {
+            logOf (attribute (attributes, "audio_spectralCentroid"), 1.0),
+            logOf (attribute (attributes, "audio_rolloffLF"), 1.0),
+            logOf (attribute (attributes, "audio_rolloffHF"), 1.0),
+            attribute (attributes, "audio_thumpStrength"),
+            attribute (attributes, "audio_transientStrength"),
+            logOf (attribute (attributes, "audio_oneShotAttackTime"), 0.001),
+            logOf (attribute (attributes, "audio_oneShotDecayTime"), 0.001),
+            logOf (attribute (attributes, "audio_lengthExcludingSilence"), 0.001),
+            attribute (attributes, "audio_bassProportion"),
+            attribute (attributes, "audio_trebleProportion"),
+            attribute (attributes, "audio_stereoWidth"),
+            logOf (attribute (attributes, "audio_maximumRMS"), 0.0001)
+        };
+    }
+
+    //==============================================================================
+    LoopcloudSource::Response LoopcloudSource::request (const juce::String& operation, const juce::String& path,
+                                                        const juce::StringPairArray& parameters, const juce::String& postBody)
+    {
+        juce::String bearer;
+        {
+            const std::lock_guard<std::mutex> guard (lock);
+            bearer = token;
+        }
+
+        juce::URL url (juce::String (apiRoot) + path);
+        for (const auto& name : parameters.getAllKeys())
+            url = url.withParameter (name, parameters[name]);
+
+        Response response;
+        const auto started = juce::Time::getMillisecondCounterHiRes();
+
+        if (transport)
+        {
+            response.status = transport (url, postBody, response.data);
+        }
+        else
+        {
+            juce::String headers;
+            if (bearer.isNotEmpty())
+                headers << "Authorization: Bearer " << bearer << "\r\n";
+
+            const bool post = postBody.isNotEmpty();
+            if (post)
+                headers << "Content-Type: application/json\r\n";
+
+            const auto target = post ? url.withPOSTData (postBody) : url;
+            const auto options = juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)
+                                     .withConnectionTimeoutMs (60000)   // a search waits for its page, content for a download
+                                     .withStatusCode (&response.status)
+                                     .withHttpRequestCmd (post ? "POST" : "GET")
+                                     .withExtraHeaders (headers);
+
+            if (auto stream = target.createInputStream (options))
+                stream->readIntoMemoryBlock (response.data);
+            else
+                response.status = 0;
+        }
+
+        log.add ({ juce::Time::getCurrentTime(), operation, response.status,
+                   juce::Time::getMillisecondCounterHiRes() - started, (juce::int64) response.data.getSize() });
+
+        const auto text = response.data.toString();
+        if (text.startsWithChar ('{') || text.startsWithChar ('['))
+            response.json = juce::JSON::parse (text);
+
+        if (response.status == 0)
+            response.error = "Loopcloud is not running - start it, then try again";
+        else if (response.status < 200 || response.status >= 300)
+        {
+            const auto detail = response.json.getProperty ("error", {}).toString();
+            response.error = "Loopcloud: HTTP " + juce::String (response.status)
+                           + (detail.isNotEmpty() ? " - " + detail : juce::String());
+        }
+
+        return response;
+    }
+
+    std::optional<SourceError> LoopcloudSource::errorFrom (const Response& response)
+    {
+        if (response.error.isEmpty())
+            return {};
+
+        if (response.status == 401)
+        {
+            // Revoked, or another account logged in: forget the token, and
+            // the next click asks the user again.
+            {
+                const std::lock_guard<std::mutex> guard (lock);
+                token.clear();
+            }
+            if (onToken)
+                onToken ({});
+            return SourceError { "Loopcloud no longer accepts Kitbox - click again to allow it", 401 };
+        }
+
+        return SourceError { response.error, response.status };
+    }
+
+    std::optional<SourceError> LoopcloudSource::ensureAccess()
+    {
+        const std::lock_guard<std::mutex> once (accessLock);
+        {
+            const std::lock_guard<std::mutex> guard (lock);
+            if (token.isNotEmpty())
+                return {};
+        }
+
+        const auto status = request ("status", "status", {});
+        if (auto error = errorFrom (status))
+            return error;
+
+        const auto state = status.json.getProperty ("state", {}).toString();
+        if (state == "logged_out")
+            return SourceError { "Loopcloud is running, but nobody is logged in - log in to Loopcloud", 503 };
+        if (state != "ready")
+            return SourceError { "Loopcloud is still opening the library - try again in a moment", 503 };
+
+        juce::DynamicObject::Ptr body = new juce::DynamicObject();
+        body->setProperty ("name", toolName);
+        const auto asked = request ("access", "access/request", {}, juce::JSON::toString (juce::var (body.get()), true));
+        if (auto error = errorFrom (asked))
+            return error;
+
+        const auto id = asked.json.getProperty ("request", {}).toString();
+        if (id.isEmpty())
+            return SourceError { "Loopcloud did not take the request for access" };
+
+        {
+            const std::lock_guard<std::mutex> guard (lock);
+            notice = "Allow Kitbox in Loopcloud's window";
+        }
+
+        std::optional<SourceError> outcome;
+        const auto clearNotice = [this]
+        {
+            const std::lock_guard<std::mutex> guard (lock);
+            notice.clear();
+        };
+
+        // Loopcloud gives the user two minutes; a little longer here.
+        const auto deadline = juce::Time::getMillisecondCounter() + 130000u;
+        for (;;)
+        {
+            const auto answer = request ("access", "access/request/" + id, {});
+            if (auto error = errorFrom (answer))
+            {
+                outcome = error;
+                break;
+            }
+
+            const auto said = answer.json.getProperty ("status", {}).toString();
+            if (said == "approved")
+            {
+                const auto given = answer.json.getProperty ("token", {}).toString();
+                {
+                    const std::lock_guard<std::mutex> guard (lock);
+                    token = given;
+                }
+                if (onToken)
+                    onToken (given);
+                break;
+            }
+            if (said == "denied")
+            {
+                outcome = SourceError { "Loopcloud: Kitbox was not allowed" };
+                break;
+            }
+            if (said != "pending" || juce::Time::getMillisecondCounter() > deadline)
+            {
+                outcome = SourceError { "Loopcloud: nobody answered its window - click again" };
+                break;
+            }
+            juce::Thread::sleep (pollMs);
+        }
+
+        clearNotice();
+        return outcome;
+    }
+
+    //==============================================================================
+    LoopcloudSource::Response LoopcloudSource::search (const juce::String& query, int page, juce::int64 randomSeed)
+    {
+        juce::StringPairArray p;
+        p.set ("query", query);
+        p.set ("page", juce::String (page));
+        if (randomSeed >= 0)
+            p.set ("randomSeed", juce::String (randomSeed));
+
+        // One search per tool at a time: another would throw this one's pages away.
+        const std::lock_guard<std::mutex> one (searchLock);
+        return request ("search", "search", p);
+    }
+
+    std::vector<SoundRef> LoopcloudSource::parseItems (const juce::var& json)
+    {
+        std::vector<SoundRef> sounds;
+        if (const auto* items = json.getArray())
+        {
+            for (const auto& item : *items)
+            {
+                if (! (bool) item.getProperty ("isAudio", false) || (bool) item.getProperty ("isOffline", false))
+                    continue;
+
+                SoundRef s;
+                s.source = "loopcloud";
+                s.id     = item.getProperty ("uuid", {}).toString();
+                s.name   = juce::File::createFileWithoutCheckingPath ("/" + item.getProperty ("name", {}).toString())
+                               .getFileNameWithoutExtension();
+                s.author = ownershipText (item.getProperty ("ownership", {}).toString());
+                if (const auto product = (int) item.getProperty ("productId", -1); product > 0)
+                    s.license = "pack " + juce::String (product);
+
+                if (s.id.isNotEmpty())
+                    sounds.push_back (s);
+            }
+        }
+        return sounds;
+    }
+
+    Outcome<SoundRef> LoopcloudSource::random (DrumRole role, const SearchOptions& options, juce::Random& rng)
+    {
+        if (auto error = ensureAccess())
+            return { {}, error };
+
+        const auto query = queryFor (role, options.style);
+        const auto seed = (juce::int64) rng.nextInt (std::numeric_limits<int>::max());
+
+        // Pages are not a fixed size, and the first is often small: read on
+        // until one holds a sound that is not already in play.
+        for (int page = 0; page < 3; ++page)
+        {
+            const auto response = search (query, page, seed);
+            if (auto error = errorFrom (response))
+                return { {}, error };
+
+            auto sounds = parseItems (response.json);
+            if (response.json.getArray() == nullptr || response.json.getArray()->isEmpty())
+                break;
+
+            sounds.erase (std::remove_if (sounds.begin(), sounds.end(),
+                                          [&] (const SoundRef& s) { return options.excludeIds.contains (s.id); }),
+                          sounds.end());
+            if (! sounds.empty())
+                return { sounds[(size_t) rng.nextInt ((int) sounds.size())], {} };
+        }
+
+        return { {}, SourceError { "No " + juce::String (info (role).label) + " in your Loopcloud library"
+                                   + (options.style.isNotEmpty() ? " for \"" + options.style + "\"" : juce::String()) } };
+    }
+
+    //==============================================================================
+    void LoopcloudSource::loadFeatureCache()
+    {
+        juce::StringArray lines;
+        featureFile.readLines (lines);
+        for (const auto& line : lines)
+        {
+            const auto cells = juce::StringArray::fromTokens (line, ",", {});
+            if (cells.size() < 2)   // uuid and length; no measures for a sound never analysed
+                continue;
+            Analysis a;
+            a.duration = cells[1].getDoubleValue();
+            for (int i = 2; i < cells.size(); ++i)
+                a.features.push_back (cells[i].getDoubleValue());
+            analyses[cells[0]] = std::move (a);
+        }
+    }
+
+    void LoopcloudSource::storeFeatures (const juce::String& uuid, const Features& features, double duration)
+    {
+        juce::String line = uuid + "," + juce::String (duration, 4);
+        for (auto f : features)
+            line << "," << juce::String (f, 6);
+
+        const std::lock_guard<std::mutex> guard (lock);
+        analyses[uuid] = { features, duration };
+        featureFile.appendText (line + "\n");
+    }
+
+    Outcome<LoopcloudSource::Features> LoopcloudSource::featuresFor (const juce::String& uuid, double& duration)
+    {
+        {
+            const std::lock_guard<std::mutex> guard (lock);
+            if (auto found = analyses.find (uuid); found != analyses.end())
+            {
+                duration = found->second.duration;
+                return { found->second.features, {} };
+            }
+        }
+
+        const auto response = request ("info", "item/" + uuid + "/info", {});
+        if (auto error = errorFrom (response))
+            return { {}, error };
+
+        const auto attributes = response.json.getProperty ("attributes", {});
+        duration = attribute (attributes, "audio_lengthExcludingSilence");
+        if (duration <= 0.0)
+            duration = attribute (attributes, "audio_fileDuration");
+
+        auto features = featuresFrom (attributes);
+        storeFeatures (uuid, features, duration);   // an empty row too: not analysed, not asked again
+        return { features, {} };
+    }
+
+    Outcome<std::vector<SoundRef>> LoopcloudSource::poolFor (DrumRole role, const juce::String& style)
+    {
+        const auto key = juce::String (info (role).id) + "|" + style;
+        {
+            const std::lock_guard<std::mutex> guard (lock);
+            if (auto found = pools.find (key); found != pools.end())
+                return { found->second, {} };
+        }
+
+        // A random order, so the pool is a sample of the whole library rather
+        // than its first pages; the seed is fixed for the pool's pages.
+        const auto query = queryFor (role, style);
+        const auto seed = (juce::int64) juce::Random().nextInt (std::numeric_limits<int>::max());
+
+        std::vector<SoundRef> pool;
+        for (int page = 0; page < maxPoolPages && (int) pool.size() < poolSize; ++page)
+        {
+            const auto response = search (query, page, seed);
+            if (auto error = errorFrom (response))
+                return { {}, error };
+            if (response.json.getArray() == nullptr || response.json.getArray()->isEmpty())
+                break;
+
+            for (auto& s : parseItems (response.json))
+                if ((int) pool.size() < poolSize)
+                    pool.push_back (s);
+        }
+
+        const std::lock_guard<std::mutex> guard (lock);
+        pools[key] = pool;
+        return { pool, {} };
+    }
+
+    Outcome<std::vector<SoundRef>> LoopcloudSource::similar (const SoundRef& seed, DrumRole role,
+                                                             const SearchOptions& options, int count)
+    {
+        if (auto error = ensureAccess())
+            return { {}, error };
+
+        double seedDuration = 0.0;
+        auto seedFeatures = featuresFor (seed.id, seedDuration);
+        if (! seedFeatures.ok())
+            return { {}, seedFeatures.error };
+        if (seedFeatures.value.empty())
+            return { {}, {} };   // not analysed: nothing to be near to, Discover picks at random
+
+        auto pool = poolFor (role, options.style);
+        if (! pool.ok())
+            return { {}, pool.error };
+
+        struct Candidate { SoundRef sound; Features features; };
+        std::vector<Candidate> candidates;
+        const auto maxSeconds = info (role).maxSeconds;
+
+        for (const auto& s : pool.value)
+        {
+            if (s.id == seed.id || options.excludeIds.contains (s.id))
+                continue;
+
+            double duration = 0.0;
+            auto features = featuresFor (s.id, duration);
+            if (! features.ok())
+                return { {}, features.error };
+            if (features.value.size() != seedFeatures.value.size() || duration > maxSeconds)
+                continue;
+
+            auto sound = s;
+            sound.duration = duration;
+            candidates.push_back ({ sound, features.value });
+        }
+
+        if (candidates.empty())
+            return { {}, {} };
+
+        // Each measure in units of its spread over the pool, so the thump of a
+        // kick and the brightness in Hz weigh alike.
+        const auto dims = seedFeatures.value.size();
+        std::vector<double> mean (dims, 0.0), spread (dims, 0.0);
+        for (const auto& c : candidates)
+            for (size_t d = 0; d < dims; ++d)
+                mean[d] += c.features[d];
+        for (auto& m : mean)
+            m /= (double) candidates.size();
+        for (const auto& c : candidates)
+            for (size_t d = 0; d < dims; ++d)
+                spread[d] += (c.features[d] - mean[d]) * (c.features[d] - mean[d]);
+        for (auto& s : spread)
+            s = std::sqrt (s / (double) candidates.size());
+
+        for (auto& c : candidates)
+        {
+            double sum = 0.0;
+            for (size_t d = 0; d < dims; ++d)
+            {
+                if (spread[d] <= 1.0e-9)
+                    continue;
+                const auto diff = (c.features[d] - seedFeatures.value[d]) / spread[d];
+                sum += diff * diff;
+            }
+            c.sound.distance = std::sqrt (sum / (double) dims);
+        }
+
+        std::sort (candidates.begin(), candidates.end(),
+                   [] (const Candidate& a, const Candidate& b) { return a.sound.distance < b.sound.distance; });
+
+        std::vector<SoundRef> nearest;
+        for (const auto& c : candidates)
+            if ((int) nearest.size() < count)
+                nearest.push_back (c.sound);
+        return { nearest, {} };
+    }
+
+    //==============================================================================
+    Outcome<juce::File> LoopcloudSource::fetch (const SoundRef& sound)
+    {
+        auto name = juce::File::createLegalFileName (sound.name.trim());
+        if (name.isEmpty())
+            name = sound.id;
+
+        const auto file = cache.getChildFile (sound.id).getChildFile (name + ".wav");
+        if (file.existsAsFile() && file.getSize() > 0)
+            return { file, {} };
+
+        if (auto error = ensureAccess())
+            return { {}, error };
+
+        juce::StringPairArray p;
+        p.set ("wav", "true");
+        const auto response = request ("content", "item/" + sound.id + "/content", p);
+        if (auto error = errorFrom (response))
+            return { {}, error };
+
+        file.getParentDirectory().createDirectory();
+        const auto part = file.withFileExtension (".part");
+        if (! part.replaceWithData (response.data.getData(), response.data.getSize()) || ! part.moveFileTo (file))
+            return { {}, SourceError { "Could not save " + file.getFileName() } };
+
+        return { file, {} };
+    }
+}

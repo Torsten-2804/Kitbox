@@ -206,9 +206,17 @@ against Freesound's original downloads. Every request is timed into
 `api-log.csv` there (Settings > Show API Log) - see `Design/Discover.md` for
 what that is for.
 
-The service sits behind one interface, `Source/Discover/SampleSource.h`:
-`random`, `similar`, `fetch`. The Loopcloud Open API is meant to be the next
-implementation of it.
+The second backend is **Loopcloud** (Local API v1.0): Settings > Source >
+Loopcloud, with Loopcloud running and logged in. The first Random asks for
+access - answer Loopcloud's Allow window. It searches your Loopcloud library
+(bought, uploaded, cloud), not the store, and it has no similarity search:
+Vary compares the role's one-shots by Loopcloud's own audio analysis, read
+once and kept in `Discover/Loopcloud/analyses.csv`. Files are cached as WAV
+there. `Scripts/loopcloud_probe.py` shows which tags your library uses and how
+fast the routes answer.
+
+Both sit behind one interface, `Source/Discover/SampleSource.h`: `random`,
+`similar`, `fetch`.
 
 ## Building
 
@@ -219,7 +227,8 @@ implementation of it.
 JUCE is expected at `~/JUCE`. No AUv3 on purpose - see the note in `CMakeLists.txt`.
 
 `DiscoverCheck` checks Discover against a fake catalogue whose answers are
-known; `DiscoverCheck --live` talks to Freesound (key in `KITBOX_FREESOUND_KEY`).
+known, and the Loopcloud backend against a fake Local API;
+`DiscoverCheck --live` talks to Freesound (key in `KITBOX_FREESOUND_KEY`).
 
 The plugin and its checks also build on Linux (CI, cloud sessions):
 `Source/Transmute/AccelerateCompat.h` stands in for Accelerate there, and the

@@ -127,7 +127,10 @@ namespace discover
         for (auto pad : padsToChange)
         {
             const auto& p = pads[(size_t) pad];
-            jobs->push_back ({ pad, p.role, amount, similar && p.sound.isValid(), p.sound, rng.nextInt64(), {}, {}, {} });
+            // A sound from another source has no neighbours in this one: that pad
+            // gets a random sound of its role instead.
+            const bool fromHere = p.sound.isValid() && p.sound.source == source->getId();
+            jobs->push_back ({ pad, p.role, amount, similar && fromHere, p.sound, rng.nextInt64(), {}, {}, {} });
         }
 
         SearchOptions options;
